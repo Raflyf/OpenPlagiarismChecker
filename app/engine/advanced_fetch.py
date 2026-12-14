@@ -156,10 +156,18 @@ def fetch_with_jina(url: str) -> str:
                 "Accept": "text/plain",
             },
             timeout=JINA_TIMEOUT,
+            stream=True,
         )
         if res.status_code != 200:
             return ""
-        text = res.text or ""
+        # Cap bacaan seperti fetch_direct (sebelumnya res.text memuat penuh).
+        _buf = bytearray()
+        for _chunk in res.iter_content(chunk_size=8192):
+            if _chunk:
+                _buf.extend(_chunk)
+            if len(_buf) > 2_000_000:
+                break
+        text = bytes(_buf).decode(res.encoding or "utf-8", errors="ignore")
         # Tolak halaman challenge yang menyamar sebagai sukses.
         if _RE_CHALLENGE.search(text[:1500]):
             return ""
@@ -200,6 +208,12 @@ def fetch_direct(url: str, session=None, headers: dict = None) -> str:
     except ImportError:
         from web_scraper import is_safe_url
 
+    # Validasi URL awal juga di sini (defense in depth; pemanggil utama
+    # scrape_url sudah memvalidasi, pemanggil langsung lain belum tentu).
+    if not is_safe_url(url):
+        logger.warning("fetch_direct menolak URL tidak aman: %s", url[:80])
+        return ""
+
     def _get(url_):
         try:
             return getter(url_, timeout=DIRECT_TIMEOUT, headers=default_headers,
@@ -228,6 +242,10 @@ def fetch_direct(url: str, session=None, headers: dict = None) -> str:
                 if not is_safe_url(next_url):
                     logger.warning("Redirect direct-fetch ke URL tidak aman diblokir: %s", next_url[:80])
                     return ""
+                try:
+                    res.close()
+                except Exception:
+                    pass
                 current = next_url
             else:
                 return ""
@@ -238,11 +256,11 @@ def fetch_direct(url: str, session=None, headers: dict = None) -> str:
             return ""
 
         # Baca body dengan cap (sebelumnya res.text memuat penuh tanpa batas).
-        raw_bytes = b""
+        raw_bytes = bytearray()
         try:
             for chunk in res.iter_content(chunk_size=8192):
                 if chunk:
-                    raw_bytes += chunk
+                    raw_bytes.extend(chunk)
                 if len(raw_bytes) > 2_000_000:
                     break
         except Exception:

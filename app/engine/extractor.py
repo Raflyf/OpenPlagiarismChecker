@@ -45,6 +45,13 @@ def detect_manipulation(text: str, hidden_word_count: int = 0) -> List[str]:
 # Ambang teks tersembunyi: font < 4pt dianggap tak terbaca mata manusia
 MIN_VISIBLE_FONT_SIZE = 4.0
 
+import os as _os_for_caps
+
+try:
+    _MAX_PDF_PAGES = int(_os_for_caps.environ.get("PDF_MAX_PAGES", "1000"))
+except (TypeError, ValueError):
+    _MAX_PDF_PAGES = 1000
+
 def _extract_visible_text(doc):
     """Ekstrak teks, BUANG span dengan font mungil (< 4pt) yang tak terbaca mata.
     Mengembalikan (visible_text, hidden_word_count, any_dropped, hidden_spans).
@@ -64,6 +71,8 @@ def _extract_visible_text(doc):
     any_dropped = False
     hidden_spans = []
     for page_index, page in enumerate(doc):
+        if page_index >= _MAX_PDF_PAGES:
+            break
         pd = page.get_text("dict")
         raw_parts = []
         for block in pd.get("blocks", []):
@@ -102,6 +111,10 @@ def extract_text_from_pdf(filepath: str, exclude_quotes: bool = True, exclude_bi
     manipulation_warnings = []
     try:
         doc = fitz.open(filepath)
+        if len(doc) > _MAX_PDF_PAGES:
+            manipulation_warnings.append(
+                f"Dokumen melebihi {_MAX_PDF_PAGES} halaman; ekstraksi dibatasi pada {_MAX_PDF_PAGES} halaman pertama."
+            )
         # Deteksi teks font-mungil (anti-cheat): visible & raw dibangun dari
         # satu lintasan span yang sama oleh _extract_visible_text. Loop raw
         # terpisah di bawah hanya dipakai sebagai fallback (fast_mode/error).
@@ -128,7 +141,9 @@ def extract_text_from_pdf(filepath: str, exclude_quotes: bool = True, exclude_bi
             # dipisah SPASI (bukan newline) agar kata hidden tidak menempel
             # menjadi satu token raksasa (temuan validasi Laila).
             raw_text = ""
-            for page in doc:
+            for _pn, page in enumerate(doc):
+                if _pn >= _MAX_PDF_PAGES:
+                    break
                 page_dict = page.get_text("dict")
                 page_parts = []
                 for block in page_dict.get("blocks", []):
@@ -275,6 +290,18 @@ def _extract_visible_docx(doc):
 def extract_text_from_docx(docx_path: str, exclude_quotes: bool = True, exclude_biblio: bool = True, return_hidden: bool = False, fast_mode: bool = False, exclude_abstract: bool = True):
     """Extract text from .docx (Word). Mendeteksi trik manipulasi font."""
     from docx import Document
+    import zipfile as _zipfile
+
+    # Cap ukuran terkompresi (anti zip-bomb): DOCX adalah ZIP; file .doc
+    # lama bukan ZIP sehingga pemeriksaan ini dilewati dan kesalahan parse
+    # asli dari python-docx yang muncul.
+    try:
+        with _zipfile.ZipFile(docx_path) as _zf:
+            _uncompressed = sum(i.file_size for i in _zf.infolist())
+    except Exception:
+        _uncompressed = 0
+    if _uncompressed > 200_000_000:
+        raise Exception("Ukuran dokumen terkompresi terlalu besar (potensi zip bomb).")
     doc = Document(docx_path)
     
     vis_text, hidden_word_count, any_dropped, raw_text = _extract_visible_docx(doc)

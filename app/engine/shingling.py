@@ -646,7 +646,10 @@ def compute_section_scores(doc_text: str, is_matched_global: list, doc_words: li
 
 CHAR_NGRAM_SIZE = 4
 # Ambang: overlap char-ngram minimal agar dianggap kecocokan fuzzy (bukan kebetulan)
-CHAR_FUZZY_MIN_OVERLAP = float(os.environ.get("CHAR_FUZZY_MIN_OVERLAP", "0.35"))
+try:
+    CHAR_FUZZY_MIN_OVERLAP = float(os.environ.get("CHAR_FUZZY_MIN_OVERLAP", "0.35"))
+except (TypeError, ValueError):
+    CHAR_FUZZY_MIN_OVERLAP = 0.35
 
 
 def get_char_ngrams(text: str, n: int = CHAR_NGRAM_SIZE) -> set:

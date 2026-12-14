@@ -157,10 +157,15 @@ def build_english_probes(probes: list, max_probes: int = 6) -> list:
 
     # Ambil probe terpanjang: paling banyak informasi teknis.
     ranked = sorted(probes, key=lambda s: len(s.split()), reverse=True)[:max_probes]
+    # Paralel: sekuensial sebelumnya membayar maks 6 x timeout 15 dtk
+    # sebelum fan-out utama dimulai (reaudit perf F-11).
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=min(4, len(ranked)) or 1) as ex:
+        results = list(ex.map(translate_to_english, ranked))
     english = []
     seen = set()
-    for probe in ranked:
-        en = translate_to_english(probe)
+    for en in results:
         if en and en.lower() not in seen:
             seen.add(en.lower())
             english.append(en)

@@ -72,19 +72,14 @@ _metric_processing_time = 0.0
 
 @app.route('/health')
 def health():
-    with RESULTS_DB_LOCK:
-        in_progress = sum(1 for v in results_db.values() if v.get('status') == 'processing')
-    return jsonify({
-        'status': 'ok',
-        'supabase_configured': bool(os.environ.get('SUPABASE_URL') and os.environ.get('SUPABASE_KEY')),
-        'jobs_in_progress': in_progress,
-    })
+    # Minimalkan kebocoran info ke publik: hanya status hidup/mati.
+    return jsonify({'status': 'ok'})
 
 
 @app.route('/metrics')
 def metrics():
     _metrics_token = os.environ.get('METRICS_TOKEN', '')
-    if _metrics_token and request.headers.get('X-Metrics-Token') != _metrics_token:
+    if _metrics_token and not secrets.compare_digest(request.headers.get('X-Metrics-Token', ''), _metrics_token):
         return jsonify({'error': 'Unauthorized'}), 401
     # Phase 4 #4: Tambahkan monitoring dan observability stack
     # [FITUR TURNITIN 26 Sep] Statistik repositori paper internal ikut diekspos
@@ -158,7 +153,7 @@ def get_frozen_path(original_filename, doc_hash):
     
     matches = glob.glob(os.path.join(frozen_dir, f"*{doc_hash}.json"))
     if matches:
-        return matches[0]
+        return sorted(matches)[0]  # deterministik (urutan glob tidak stabil)
         
     safe_name = re.sub(r'[^\w\-]', '_', os.path.splitext(original_filename)[0])
     safe_name = re.sub(r'_+', '_', safe_name).strip('_')[:35]
@@ -577,6 +572,23 @@ def add_security_headers(response):
 def index():
     return render_template('index.html')
 
+def _count_frozen_sources(path):
+    """Hitung kemunculan penanda '"http' via mmap (tanpa memuat file puluhan MB ke RAM)."""
+    import mmap
+
+    count = 0
+    with open(path, "rb") as f:
+        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            pos = mm.find(b'"http')
+            while pos != -1:
+                count += 1
+                pos = mm.find(b'"http', pos + 5)
+        finally:
+            mm.close()
+    return count
+
+
 @app.route('/check_frozen', methods=['POST'])
 def check_frozen():
     """Cek apakah file yang di-drop sudah memiliki korpus beku (frozen corpus).
@@ -601,7 +613,9 @@ def check_frozen():
     # 1. FAST PRE-CHECK: Cek instan via nama file di folder frozen_corpus (<1 ms)
     frozen_dir = os.path.join(base_dir, "frozen_corpus")
     safe_name = re.sub(r'[^\w\-]', '_', os.path.splitext(file.filename)[0])
-    safe_name = re.sub(r'_+', '_', safe_name).strip('_')[:20]
+    # Panjang truncasi diselaraskan dengan get_frozen_path (35) agar fast-path
+    # dan jalur hash menunjuk himpunan file yang sama.
+    safe_name = re.sub(r'_+', '_', safe_name).strip('_')[:35]
     if safe_name and os.path.exists(frozen_dir):
         fast_matches = glob.glob(os.path.join(frozen_dir, f"web_{safe_name}*.json"))
         # Fast-match hanya bila TUNGGAL: beberapa file dengan prefix nama sama
@@ -610,8 +624,7 @@ def check_frozen():
         if len(fast_matches) == 1:
             target_file = fast_matches[0]
             try:
-                with open(target_file, "r", encoding="utf-8") as f:
-                    corpus_size = f.read().count('"http')
+                corpus_size = _count_frozen_sources(target_file)
                 logger.info(f"FAST CHECK_FROZEN HIT (<1ms): {os.path.basename(target_file)}")
                 return jsonify({'exists': True, 'corpus_size': corpus_size, 'hash': 'fast_match'})
             except Exception:
@@ -620,6 +633,14 @@ def check_frozen():
     # 2. FALLBACK: Simpan sementara untuk ekstraksi & hash jika nama tidak cocok
     tmp_path = os.path.join(app.config['UPLOAD_FOLDER'], f"_check_{uuid.uuid4().hex[:8]}{os.path.splitext(file.filename)[1]}")
     try:
+        # Magic-byte check sama seperti /upload (sebelumnya tidak ada di sini).
+        _header = file.read(4) if hasattr(file, "read") else b""
+        try:
+            file.stream.seek(0)
+        except Exception:
+            pass
+        if not (_header.startswith(b'%PDF') or _header.startswith(b'PK\x03\x04') or _header.startswith(b'\xd0\xcf\x11\xe0')):
+            return jsonify({'exists': False})
         file.save(tmp_path)
         doc_text, _ = extract_text_auto(tmp_path, exclude_quotes=True, exclude_biblio=True)
         doc_hash = hashlib.md5(doc_text.encode("utf-8")).hexdigest()[:16]
@@ -628,14 +649,13 @@ def check_frozen():
         corpus_size = 0
         if exists:
             try:
-                with open(frozen_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                    corpus_size = content.count('"http')
+                corpus_size = _count_frozen_sources(frozen_path)
             except Exception:
                 pass
         return jsonify({'exists': exists, 'corpus_size': corpus_size, 'hash': doc_hash})
     except Exception as e:
-        return jsonify({'exists': False, 'error': str(e)})
+        logger.warning(f"check_frozen fallback gagal: {e}")
+        return jsonify({'exists': False, 'error': 'Gagal memeriksa file.'})
     finally:
         try:
             os.remove(tmp_path)
@@ -763,7 +783,7 @@ def cancel_process(file_id):
     with RESULTS_DB_LOCK:
         if file_id in results_db:
             current_session = session.get('session_id')
-            if results_db[file_id].get('session_id') == current_session:
+            if results_db[file_id].get('session_id') and results_db[file_id].get('session_id') == current_session:
                 results_db[file_id]['cancel_requested'] = True
                 results_db[file_id]['status'] = 'cancelled'
                 results_db[file_id]['message'] = 'Proses dibatalkan oleh pengguna.'
@@ -781,8 +801,9 @@ def status(file_id):
         file_data = results_db[file_id]
         current_session = session.get('session_id')
         
-        # Check ownership
-        if file_data.get('session_id') != current_session:
+        # Check ownership (fail-closed: session_id kosong juga ditolak,
+        # sama seperti /report dan /download)
+        if not file_data.get('session_id') or file_data.get('session_id') != current_session:
             return jsonify({'error': 'Unauthorized access'}), 403
         
         # Don't expose session_id to client

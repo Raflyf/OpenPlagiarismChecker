@@ -29,8 +29,16 @@ _STEALTHY_SEMAPHORE = threading.Semaphore(2)
 _TIMEOUT = int(os.environ.get("SCRAPLING_TIMEOUT", "15"))
 
 
+_AVAILABLE = None
+
+
 def available() -> bool:
-    return importlib.util.find_spec("scrapling") is not None
+    # Cache hasil find_spec: dipanggil per scrape_url pada jalur fallback dan
+    # memicu import-lock contention pada banyak thread (reaudit perf N-B).
+    global _AVAILABLE
+    if _AVAILABLE is None:
+        _AVAILABLE = importlib.util.find_spec("scrapling") is not None
+    return _AVAILABLE
 
 
 def enabled() -> bool:
@@ -59,7 +67,8 @@ def _page_to_text(page) -> str:
     if status != 200:
         return ""
     final_url = getattr(page, "url", None)
-    if final_url and not _is_safe(final_url):
+    # Fail-closed: respons tanpa URL final tidak dapat divalidasi.
+    if not final_url or not _is_safe(final_url):
         logger.warning("[Scrapling] URL final tidak aman, ditolak: %s", str(final_url)[:80])
         return ""
     html = None

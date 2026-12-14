@@ -108,8 +108,17 @@ def init_bank_db():
 # Cache TTL untuk daftar URL bank: sebelumnya SELURUH tabel (50rb+ baris lokal
 # + pagination penuh Supabase) dipindai ulang pada setiap run scrape. URL bank
 # hanya bertambah; save_to_corpus_bank_local memperbarui cache yang ada.
+def _env_float(name, default):
+    """Parse env numerik tanpa crash-at-import (fallback ke default + warning)."""
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        logger.warning("Env %s tidak valid, memakai default %s", name, default)
+        return float(default)
+
+
 _BANK_URLS_CACHE = {"ts": 0.0, "urls": None}
-_BANK_URLS_TTL_SECONDS = float(os.environ.get("BANK_URLS_CACHE_SECONDS", "120"))
+_BANK_URLS_TTL_SECONDS = _env_float("BANK_URLS_CACHE_SECONDS", "120")
 
 
 def get_bank_urls() -> Set[str]:
@@ -163,19 +172,6 @@ def get_bank_texts(target_urls: list[str]) -> Dict[str, str]:
             
     return result
 
-def load_corpus_bank(target_urls: Optional[list[str]] = None) -> Dict[str, str]:
-    """Load bank corpus HANYA untuk target_urls spesifik.
-
-    Varian tanpa argumen (memuat seluruh bank ke memori — kini 50rb+ sumber,
-    ratusan MB) dihapus: wajib eksplisit agar tidak ada pemanggil yang tidak
-    sengaja meledakkan RAM.
-    """
-    if not target_urls:
-        raise ValueError(
-            "load_corpus_bank wajib dipanggil dengan target_urls eksplisit "
-            "(lihat get_bank_texts); pemuatan seluruh bank ke memori dilarang.")
-    return get_bank_texts(target_urls)
-
 # [AUDIT FIX 26 Sep] Batas ukuran bank: teks per sumber dipotong agar DB tidak
 # tumbuh tanpa kendali. Bank adalah CACHE (bukan sumber skor) — potongan 250k
 # karakter sudah jauh melebihi kebutuhan matching (dokumen skripsi ~100k char).
@@ -219,6 +215,11 @@ def _is_private_ip(ip_str: str) -> bool:
     """Cek apakah string IP adalah alamat privat/berbahaya (IPv4 & IPv6)."""
     try:
         ip = _ipaddress.ip_address(ip_str)
+        # 100.64.0.0/10 (CGNAT) dilaporkan is_private=False oleh ipaddress
+        # Python <=3.11, padahal rentang ini tidak dapat dirutekan publik dan
+        # sering menunjuk jaringan internal ISP: blokir eksplisit.
+        if isinstance(ip, _ipaddress.IPv4Address) and ip in _ipaddress.ip_network("100.64.0.0/10"):
+            return True
         return bool(
             ip.is_private or ip.is_loopback or ip.is_link_local
             or ip.is_multicast or ip.is_reserved or ip.is_unspecified
@@ -967,7 +968,7 @@ def fetch_indonesian_ethesis(probe, cutoff_year=None):
                         if not title or len(title) < 15:
                             continue
                         href = link_el["href"]
-                        url = href if href.startswith("http") else f"https://{search_url.split('/')[2]}{href}"
+                        url = urllib.parse.urljoin(search_url, href)
                         desc_el = item.find("p") or item.find("em") or item.find("span")
                         description = desc_el.get_text(strip=True) if desc_el else ""
                         combined = f"{title}. {description}" if description else title
@@ -982,7 +983,7 @@ def fetch_indonesian_ethesis(probe, cutoff_year=None):
                             if not title or len(title) < 15:
                                 continue
                             href = link_el["href"]
-                            url = href if href.startswith("http") else f"https://repository.uinjkt.ac.id{href}"
+                            url = urllib.parse.urljoin(search_url, href)
                             combined = title
                             urls_found.append(url)
                             texts_found.append(combined)
@@ -1475,6 +1476,9 @@ def _safe_get_following_redirects(url, timeout, headers, max_redirects=5):
         if not is_safe_url(next_url):
             logger.debug("Redirect ke URL tidak aman diblokir: %s -> %s", current, next_url[:80])
             return None
+        # Jangan teruskan Cookie lintas host pada redirect.
+        if urllib.parse.urlparse(next_url).hostname != urllib.parse.urlparse(current).hostname:
+            headers = {k: v for k, v in headers.items() if k.lower() != "cookie"}
         current = next_url
     return None  # terlalu banyak redirect
 
@@ -1492,7 +1496,10 @@ def scrape_url(url):
         "Accept-Language": "id-ID,id;q=0.9,en;q=0.8",
     }
     import os
-    if "bsi.ac.id" in url.lower():
+    # Cookie hanya untuk host BSI yang sebenarnya (bukan substring di path/
+    # query atau domain penyerang yang memuat "bsi.ac.id").
+    _bsi_host = urllib.parse.urlparse(url).hostname or ""
+    if _bsi_host == "bsi.ac.id" or _bsi_host.endswith(".bsi.ac.id"):
         bsi_cookie = os.environ.get("BSI_COOKIE", "")
         if bsi_cookie:
             headers["Cookie"] = bsi_cookie
@@ -1523,16 +1530,17 @@ def scrape_url(url):
 
             import time
             start_download = time.time()
-            content = b""
+            _content_buf = bytearray()
             for chunk in res.iter_content(chunk_size=8192):
                 if chunk:
-                    content += chunk
+                    _content_buf.extend(chunk)
                     total_bytes += len(chunk)
-                if len(content) > 20 * 1024 * 1024:
+                if len(_content_buf) > 20 * 1024 * 1024:
                     break
                 if time.time() - start_download > 10:
                     # Timeout 10 detik maksimal per unduhan untuk mencegah hang
                     break
+            content = bytes(_content_buf)
             
             import re
             
@@ -1577,12 +1585,13 @@ def scrape_url(url):
                             if pdf_res is not None and pdf_res.status_code == 200:
                                 # Cap 20MB seperti jalur utama (sebelumnya
                                 # .content memuat seluruh body tanpa batas).
-                                _pdf_bytes = b""
+                                _pdf_buf = bytearray()
                                 for _chunk in pdf_res.iter_content(chunk_size=8192):
                                     if _chunk:
-                                        _pdf_bytes += _chunk
-                                    if len(_pdf_bytes) > 20 * 1024 * 1024:
+                                        _pdf_buf.extend(_chunk)
+                                    if len(_pdf_buf) > 20 * 1024 * 1024:
                                         break
+                                _pdf_bytes = bytes(_pdf_buf)
                                 total_bytes += len(_pdf_bytes)
                                 if 'application/pdf' in pdf_res.headers.get('Content-Type', '').lower() or _pdf_bytes.startswith(b'%PDF'):
                                     pdf_doc = fitz.open(stream=_pdf_bytes, filetype="pdf")
@@ -1688,6 +1697,11 @@ def scrape_all_candidates(urls, preloaded_corpus, progress_cb=None):
         cached_texts = get_bank_texts(found_urls)
         corpus.update(cached_texts)
         logger.info(f"[Bank] {len(cached_texts)} sumber ditemukan di bank.db lokal (skip scrape)")
+
+    # URL yang sudah persisten di bank: save berikutnya hanya menulis subset
+    # baru (sebelumnya seluruh korpus ditulis ulang di setiap save, termasuk
+    # save inkremental tiap 50 sukses).
+    _bank_saved = {u for u in corpus if u in bank_urls}
     
     # Hapus URL yang sudah ada di bank / preloaded (tak perlu scrape ulang),
     # KECUALI preloaded pendek (<3000 char, abstrak): unduhan tetap dicoba
@@ -1695,7 +1709,9 @@ def scrape_all_candidates(urls, preloaded_corpus, progress_cb=None):
     urls = [u for u in urls if u not in bank_urls and not (u in corpus and len(corpus[u]) >= 3000)]
 
     if not urls:
-        save_to_corpus_bank(corpus)
+        _subset = {u: t for u, t in corpus.items() if u not in _bank_saved}
+        if _subset:
+            save_to_corpus_bank(_subset)
         return corpus
 
     logger.info(f"[Scraper] Bot Crawler mulai mengunduh {len(urls)} sumber web publik...")
@@ -1726,8 +1742,12 @@ def scrape_all_candidates(urls, preloaded_corpus, progress_cb=None):
             
             # Incremental save ke bank lokal setiap 50 URL sukses agar tidak hangus bila proses dibatalkan (Ctrl+C)
             # KITA HANYA SIMPAN KE LOKAL (SQLite) DISINI agar Supabase tidak kebanjiran request dan Time Out.
-            if len(corpus) - len(preloaded_corpus) >= 50 and (i + 1) % 50 == 0:
-                save_to_corpus_bank_local(corpus)
+            # Hanya subset yang belum tersimpan (sebelumnya seluruh korpus).
+            if (i + 1) % 50 == 0:
+                _subset = {u2: t2 for u2, t2 in corpus.items() if u2 not in _bank_saved}
+                if _subset:
+                    save_to_corpus_bank_local(_subset)
+                    _bank_saved.update(_subset.keys())
             
             if progress_cb:
                 elapsed = time.time() - start_time
@@ -1757,7 +1777,9 @@ def scrape_all_candidates(urls, preloaded_corpus, progress_cb=None):
                 except Exception as e:
                     logger.debug("Silently caught exception: %s", e)
 
-    # Simpan sumber baru ke bank lokal (makin kaya seiring waktu)
-    save_to_corpus_bank(corpus)
+    # Simpan hanya sumber yang belum ada di bank (lokal + Supabase async).
+    _final_subset = {u2: t2 for u2, t2 in corpus.items() if u2 not in _bank_saved}
+    if _final_subset:
+        save_to_corpus_bank(_final_subset)
     return corpus
 
