@@ -407,7 +407,7 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
             logger.debug("Matched snippets gagal: %s", ms_e)
 
         data = {
-            'filename': original_filename.replace('.pdf', ''),
+            'filename': re.sub(r'\.(pdf|docx|doc)$', '', original_filename, flags=re.I),
             'total_similarity': round(total_similarity),
             'ngram_similarity': round(getattr(calc, 'ngram_similarity', total_similarity), 2),
             'semantic_similarity': round(getattr(calc, 'semantic_similarity', 0.0), 2),
@@ -488,6 +488,13 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
 
 # (semaphore dipindah ke atas process_document — lihat deklarasi di bawah)
 
+@app.errorhandler(413)
+def handle_request_too_large(e):
+    # MAX_CONTENT_LENGTH: tanpa handler ini Flask membalas HTML yang memecah
+    # pemanggilan .json() di frontend menjadi pesan generik.
+    return jsonify({'error': 'Ukuran file melebihi batas 16 MB.'}), 413
+
+
 @app.before_request
 def csrf_protect():
     # Pastikan sesi selalu memiliki csrf_token
@@ -497,7 +504,7 @@ def csrf_protect():
     if request.method == "POST":
         token = request.headers.get("X-CSRFToken") or request.form.get("csrf_token")
         expected_token = session.get("csrf_token")
-        if not token or not expected_token or token != expected_token:
+        if not token or not expected_token or not secrets.compare_digest(token, expected_token):
             return jsonify({'error': 'CSRF token validation failed'}), 403
 
 @app.route('/csrf-token', methods=['GET'])

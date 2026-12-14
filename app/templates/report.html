@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -21,9 +21,15 @@
         .report-container {
             background-color: white;
             width: 800px;
+            max-width: 100%;
+            box-sizing: border-box;
             padding: 50px 60px;
             box-shadow: 0 0 20px rgba(0,0,0,0.05);
             transition: background-color 0.3s, box-shadow 0.3s;
+        }
+        @media (max-width: 840px) {
+            body { padding: 12px; }
+            .report-container { padding: 28px 20px; }
         }
         .filename {
             font-size: 24px;
@@ -227,7 +233,7 @@
 </div>
 
 <div class="report-container">
-    <div class="filename">{{ data.filename }}.pdf</div>
+    <h1 class="filename">{{ data.filename }}.pdf</h1>
     <div class="divider-thick"></div>
     <div class="divider-thin" style="margin-top:2px;"></div>
     

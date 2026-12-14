@@ -460,6 +460,22 @@ class SimilarityCalculator:
             if not display_sources and total_similarity >= 1.0:
                 display_sources = sorted_sources[:10]
 
+        # Isi matched_text untuk frasa n-gram (sebelumnya hanya semantic yang
+        # punya) agar snippet side-by-side di laporan server mencakup Layer 1.
+        # Display-only: tidak mengubah skor apa pun.
+        _lower_cache = {}
+        for _entry in plagiarized_sentences_data:
+            if _entry.get('matched_text') or not _entry.get('matched_source'):
+                continue
+            _src_url = _entry['matched_source']
+            if _src_url not in _lower_cache:
+                _lower_cache[_src_url] = self.corpus.get(_src_url, '').lower()
+            _src_lower = _lower_cache[_src_url]
+            _idx = _src_lower.find(_entry['text'][:80].lower())
+            if _idx >= 0:
+                _src_text = self.corpus.get(_src_url, '')
+                _entry['matched_text'] = _src_text[max(0, _idx - 60):_idx + 220].strip()
+
         # Remap source_id semua entri plagiarized ke indeks display_sources
         # (1-based, konsisten dengan daftar sumber di PDF/report) via URL.
         _url_to_display_id = {s.get('url'): _i + 1 for _i, s in enumerate(display_sources)}
