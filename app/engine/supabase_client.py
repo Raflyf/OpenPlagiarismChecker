@@ -3,7 +3,6 @@ Supabase Client Utility Module for Plagiarism Checker
 Dukungan terpusat REST API Supabase dengan otomatis batching, error handling, retry & fallback.
 """
 import os
-import json
 import time
 import urllib.parse
 import requests

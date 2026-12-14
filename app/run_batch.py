@@ -5,7 +5,6 @@ Mengirim banyak file PDF/DOCX ke server lokal untuk diproses berurutan.
 import os
 import requests
 import time
-import json
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # test_documents berada di dalam folder app/
