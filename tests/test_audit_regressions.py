@@ -181,7 +181,11 @@ def test_onesearch_url_extraction(monkeypatch):
                 {"title": "Judul tiga", "description": "abstrak ketiga yang juga cukup panjang untuk lolos", "url": "https://contoh.ac.id/tiga", "link": "https://abaikan.example/"},
             ]}
 
-    monkeypatch.setattr(ws.requests, "get", lambda *a, **k: FakeResp())
+    class FakeSession:
+        def get(self, *a, **k):
+            return FakeResp()
+
+    monkeypatch.setattr(ws, "_get_session", lambda: FakeSession())
     urls, texts = ws.fetch_onesearch_id("probe pengetahuan umum indonesia")
     assert urls == ["https://contoh.ac.id/satu", "https://contoh.ac.id/tiga"]
     assert len(texts) == 2
@@ -390,6 +394,27 @@ def test_bank_urls_pagination_success(monkeypatch):
     monkeypatch.setattr(sc, "_request_with_retry", fake_retry)
     urls = sc.get_bank_urls_supabase()
     assert urls is not None and len(urls) == 1005
+
+
+# --- Parity: small-match filter (Turnitin-style, opt-in) ---
+
+def test_small_match_filter_excludes_short_runs():
+    from engine.shingling import SimilarityCalculator
+
+    doc_words = [f"kata{i}" for i in range(100)]
+    filler = "pengisi lain sepenuhnya berbeda sama sekali sekarang juga penuh".split()
+    source = " ".join(doc_words[:30] + filler + doc_words[50:55] + filler + doc_words[95:])
+    doc = " ".join(doc_words)
+
+    plain = SimilarityCalculator(doc, {"s": source}).set_semantic(False).calculate()
+    filtered = (
+        SimilarityCalculator(doc, {"s": source})
+        .set_semantic(False)
+        .set_small_match_words(8)
+        .calculate()
+    )
+    assert filtered[1] < plain[1] - 2.0  # 5-word run removed (5 of 100 words = 5 points)
+    assert all(len(p["text"].split()) >= 8 for p in filtered[2])
 
 
 # --- Reaudit: SSRF guard literal cases (incl. CGNAT now blocked) ---

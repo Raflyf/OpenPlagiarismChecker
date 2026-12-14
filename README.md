@@ -15,6 +15,7 @@ OpenPlagiarismChecker is a self-hosted plagiarism checker for academic documents
 - Hidden text detection for small-font and hidden spans, with a second score that shows what a checker that misses hidden text would report.
 - Per-section scores, matched text snippets, and a highlighted PDF report.
 - Internal student paper repository, plus self-exclusion so resubmissions of the same document do not match themselves.
+- Report page match overview with per-phrase source links, exclude-sources rescoring from the frozen corpus, and an optional small-match filter (ignore matches under 8 words).
 - Concurrent retrieval from international indexes, Indonesian academic portals, university thesis repositories, and general web search.
 
 ## How scoring works

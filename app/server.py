@@ -231,10 +231,14 @@ cleanup_thread.start()
 # model semantic ~500MB -> risiko OOM. Sekarang benar-benar dipakai di process_document.
 # Nilai 2: aman untuk GPU 4GB / RAM 8GB; antrean tambahan hanya menunggu, bukan gagal.
 _MAX_CONCURRENT_JOBS = int(os.environ.get("MAX_CONCURRENT_JOBS", "2"))
+try:
+    _SEMANTIC_MAX_SOURCES = int(os.environ.get("SEMANTIC_MAX_SOURCES", "0")) or None
+except (TypeError, ValueError):
+    _SEMANTIC_MAX_SOURCES = None
 _CONCURRENCY_SEMAPHORE = threading.Semaphore(_MAX_CONCURRENT_JOBS)
 
 
-def process_document(file_id, filepath, original_filename, exclude_quotes=True, exclude_biblio=True, exclude_small=False, use_semantic=False, force_scrape=False, exclude_abstract=True):
+def process_document(file_id, filepath, original_filename, exclude_quotes=True, exclude_biblio=True, exclude_small=False, use_semantic=False, force_scrape=False, exclude_abstract=True, small_match_words=0):
     def set_progress(pct, msg):
         # Snapshot di dalam lock, POST Supabase (jaringan, bisa lambat) di LUAR
         # lock — sebelumnya lock global tertahan selama POST+retry pada setiap
@@ -378,7 +382,8 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
         # (kecualikan submission lama dokumen yang sama dari perhitungan).
         calc = SimilarityCalculator(doc_text, corpus, current_filename=original_filename, current_hash=doc_hash)
         calc.set_exclude_small(exclude_small)
-        calc.set_semantic(use_semantic, threshold="auto")
+        calc.set_small_match_words(small_match_words)
+        calc.set_semantic(use_semantic, threshold="auto", max_sources=_SEMANTIC_MAX_SOURCES)
         calc.set_cancel_callback(check_cancelled)
         sorted_sources, total_similarity, plagiarized_sentences = calc.calculate()
         if check_cancelled(): return
@@ -395,7 +400,7 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
                 logger.info(f"Menghitung skor kedua (jika hidden text lolos)...")
                 _, fooled_sim, _ = calculate_similarity(
                     raw_text, corpus, exclude_small, use_semantic=use_semantic,
-                    semantic_threshold="auto", semantic_max_sources=10)
+                    semantic_threshold="auto", semantic_max_sources=10, small_match_words=small_match_words)
                 fooled_similarity = round(fooled_sim)
                 logger.info(f"Skor tertipu (hidden text lolos): {fooled_similarity}%")
             except Exception as fooled_e:
@@ -422,6 +427,7 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
 
         data = {
             'filename': re.sub(r'\.(pdf|docx|doc)$', '', original_filename, flags=re.I),
+            'small_match_words': small_match_words,
             'total_similarity': round(total_similarity),
             'ngram_similarity': round(getattr(calc, 'ngram_similarity', total_similarity), 2),
             'semantic_similarity': round(getattr(calc, 'semantic_similarity', 0.0), 2),
@@ -715,6 +721,10 @@ def upload_file():
     exclude_biblio = request.form.get('exclude_biblio', 'true') == 'true'
     exclude_abstract = True  # Hidden / always on
     exclude_small = request.form.get('exclude_small') == 'true'
+    try:
+        small_match_words = max(0, min(50, int(request.form.get('small_match_words', '0') or 0)))
+    except (TypeError, ValueError):
+        small_match_words = 0
     # Deteksi parafrasa (Semantic AI) selalu nyala; UI tak lagi menampilkan opsinya.
     # Default True agar tetap aktif walau field 'use_semantic' tidak dikirim form.
     use_semantic = request.form.get('use_semantic', 'true') == 'true'
@@ -770,9 +780,16 @@ def upload_file():
                 'message': 'Memulai proses...',
                 'session_id': session['session_id'],  # Track ownership
                 'timestamp': time.time(),
-                'filename': filename
+                'filename': filename,
+                # Metadata untuk rescore (exclude sources) pasca-selesai.
+                'filepath': filepath,
+                'exclude_quotes': exclude_quotes,
+                'exclude_biblio': exclude_biblio,
+                'exclude_small': exclude_small,
+                'use_semantic': use_semantic,
+                'small_match_words': small_match_words,
             }
-        thread = threading.Thread(target=process_document, args=(file_id, filepath, filename, exclude_quotes, exclude_biblio, exclude_small, use_semantic, force_scrape, exclude_abstract), daemon=True)
+        thread = threading.Thread(target=process_document, args=(file_id, filepath, filename, exclude_quotes, exclude_biblio, exclude_small, use_semantic, force_scrape, exclude_abstract, small_match_words), daemon=True)
         thread.start()
         
         return jsonify({'file_id': file_id, 'filename': filename})
@@ -874,9 +891,133 @@ def report(file_id):
             
         data_for_html = {k:v for k,v in data.items() if k not in ('plagiarized_sentences', 'sources', 'hidden_spans')}
         data_for_html['sources'] = unique_sources
-        
+
+        # Match overview: nomor badge mengikuti daftar sumber ter-dedup di
+        # halaman ini (URL lain dalam domain sama menunjuk badge domainnya).
+        _url_to_badge = {_s.get('url', ''): _i + 1 for _i, _s in enumerate(unique_sources)}
+        _domain_to_badge = {}
+        for _i, _s in enumerate(unique_sources):
+            _u = _s.get('url', '')
+            _d = _u.split('//')[-1].split('/')[0] if '//' in _u else _u
+            _domain_to_badge.setdefault(_d, _i + 1)
+        _phrases = []
+        for _p in data.get('plagiarized_sentences', []):
+            _mu = _p.get('matched_source') or ''
+            _badge = _url_to_badge.get(_mu, 0)
+            if not _badge and _mu:
+                _d = _mu.split('//')[-1].split('/')[0] if '//' in _mu else _mu
+                _badge = _domain_to_badge.get(_d, 0)
+            _phrases.append({
+                'text': _p.get('text', ''),
+                'badge': _badge,
+                'method': _p.get('detection_method', 'ngram'),
+                'source_domain': (_mu.split('//')[-1].split('/')[0] if '//' in _mu else _mu),
+            })
+        data_for_html['phrases'] = _phrases
+
         return render_template('report.html', data=data_for_html, file_id=file_id)
     return "Laporan belum siap atau terjadi kesalahan.", 404
+
+@app.route('/rescore/<file_id>', methods=['POST'])
+def rescore(file_id):
+    """Hitung ulang skor tanpa sumber terpilih (exclude sources ala Turnitin).
+
+    Deterministik dari korpus beku dokumen yang sama; tanpa scraping ulang.
+    """
+    current_session = session.get('session_id')
+    with RESULTS_DB_LOCK:
+        entry = dict(results_db.get(file_id) or {})
+    if not entry.get('session_id') or entry.get('session_id') != current_session:
+        return jsonify({'error': 'File tidak ditemukan atau akses ditolak'}), 403
+    if entry.get('status') != 'completed' or not entry.get('filepath'):
+        return jsonify({'error': 'Hasil belum siap untuk dihitung ulang.'}), 409
+    try:
+        excluded = set(json.loads(request.form.get('exclude_sources', '[]')))
+    except Exception:
+        return jsonify({'error': 'Format exclude_sources tidak valid.'}), 400
+    if not all(isinstance(u, str) for u in excluded):
+        return jsonify({'error': 'Format exclude_sources tidak valid.'}), 400
+
+    filepath = entry['filepath']
+    filename = entry.get('filename', '')
+    doc_text, _warns, raw_text, hidden_spans = extract_text_auto(
+        filepath,
+        exclude_quotes=entry.get('exclude_quotes', True),
+        exclude_biblio=entry.get('exclude_biblio', True),
+        return_hidden=True,
+        exclude_abstract=True,
+    )
+    doc_hash = hashlib.md5(doc_text.encode("utf-8")).hexdigest()[:16]
+    frozen_path = get_frozen_path(filename, doc_hash)
+    if not os.path.exists(frozen_path):
+        return jsonify({'error': 'Korpus beku dokumen tidak ditemukan; hitung ulang tidak tersedia.'}), 409
+    with open(frozen_path, encoding="utf-8") as f:
+        corpus = json.load(f)
+    for u in excluded:
+        corpus.pop(u, None)
+
+    calc = SimilarityCalculator(doc_text, corpus, current_filename=filename, current_hash=doc_hash)
+    calc.set_exclude_small(entry.get('exclude_small', False))
+    calc.set_small_match_words(entry.get('small_match_words', 0))
+    calc.set_semantic(entry.get('use_semantic', True), threshold="auto", max_sources=_SEMANTIC_MAX_SOURCES)
+    sorted_sources, total_similarity, plagiarized_sentences = calc.calculate()
+
+    data = entry.get('data') or {}
+    data.update({
+        'total_similarity': round(total_similarity),
+        'ngram_similarity': round(getattr(calc, 'ngram_similarity', total_similarity), 2),
+        'semantic_similarity': round(getattr(calc, 'semantic_similarity', 0.0), 2),
+        'raw_similarity': round(getattr(calc, 'raw_similarity', total_similarity), 2),
+        'sources': sorted_sources,
+        'plagiarized_sentences': plagiarized_sentences,
+        'section_scores': getattr(calc, 'section_scores', []),
+        'self_excluded_sources': getattr(calc, 'excluded_self_sources', []),
+        'excluded_sources_count': len(excluded),
+        'hidden_spans': hidden_spans if hidden_spans else [],
+    })
+    if raw_text and raw_text.strip() != doc_text.strip():
+        try:
+            _, _fooled_sim, _ = calculate_similarity(
+                raw_text, corpus, entry.get('exclude_small', False),
+                use_semantic=entry.get('use_semantic', True),
+                semantic_threshold="auto", semantic_max_sources=10,
+                small_match_words=entry.get('small_match_words', 0))
+            data['fooled_similarity'] = round(_fooled_sim)
+        except Exception as fooled_e:
+            logger.warning(f"Rescore: skor kedua gagal: {fooled_e}")
+
+    matched_snippets = []
+    for ps in (plagiarized_sentences or [])[:10]:
+        if ps.get('matched_text'):
+            matched_snippets.append({
+                'document_text': ps.get('text', '')[:400],
+                'source_text': ps.get('matched_text', '')[:400],
+                'similarity': round(ps.get('similarity_score', 0) * 100, 1) if ps.get('similarity_score') else None,
+                'source_url': ps.get('matched_source', ''),
+                'method': ps.get('detection_method', 'ngram'),
+            })
+    data['matched_snippets'] = matched_snippets
+
+    with RESULTS_DB_LOCK:
+        if file_id in results_db:
+            results_db[file_id]['data'] = data
+
+    report_pdf_path = os.path.join(app.config['REPORT_FOLDER'], f"{file_id}_report.pdf")
+    try:
+        generate_report_pdf(filepath, report_pdf_path, data)
+        data.pop('pdf_error', None)
+    except Exception as pdf_e:
+        logger.warning(f"Rescore: gagal membuat ulang PDF: {pdf_e}")
+        data['pdf_error'] = str(pdf_e)[:200]
+    try:
+        result_json_path = os.path.join(app.config['REPORT_FOLDER'], f"{file_id}_result.json")
+        with open(result_json_path, "w", encoding="utf-8") as f:
+            json.dump({'status': 'completed', 'data': data, 'session_id': entry.get('session_id')}, f, ensure_ascii=False)
+    except Exception as e:
+        logger.info(f"Rescore: gagal simpan cache JSON: {e}")
+    save_job_status_supabase(file_id, entry.get('session_id', ''), 'completed', 100, 'Selesai (hitung ulang).', data)
+    return jsonify({'success': True, 'total_similarity': data['total_similarity'], 'excluded': len(excluded)})
+
 
 @app.route('/download/<file_id>')
 def download_report(file_id):

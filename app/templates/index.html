@@ -441,6 +441,9 @@
                 <label class="checkbox-item">
                     <input type="checkbox" id="chkKecil"> Kecualikan sumber yang kurang dari 1%
                 </label>
+                <label class="checkbox-item">
+                    <input type="checkbox" id="chkSmallMatch"> Abaikan kecocokan kecil (kurang dari 8 kata)
+                </label>
             </div>
         </div>
 
@@ -730,6 +733,7 @@
         formData.append('exclude_quotes', document.getElementById('chkKutipan').checked);
         formData.append('exclude_biblio', document.getElementById('chkPustaka').checked);
         formData.append('exclude_small', document.getElementById('chkKecil').checked);
+        formData.append('small_match_words', document.getElementById('chkSmallMatch').checked ? '8' : '0');
         formData.append('use_semantic', 'true');
 
         let isScrape = true;

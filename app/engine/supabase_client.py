@@ -148,7 +148,7 @@ def get_bank_texts_supabase(target_urls):
     for i in range(0, len(target_list), 50):
         batch = target_list[i:i+50]
         try:
-            formatted_urls = ",".join(f'"{_clean_str(u)}"' for u in batch)
+            formatted_urls = ",".join('"' + urllib.parse.quote(_clean_str(u), safe="") + '"' for u in batch)
             url = f"{SUPABASE_URL}/rest/v1/corpus_bank?select=url,text_content&url=in.({formatted_urls})"
             resp = _request_with_retry("GET", url, timeout=8.0, max_retries=2)
             if resp and resp.status_code == 200:
@@ -239,7 +239,7 @@ def get_job_status_supabase(file_id):
     if not is_supabase_configured():
         return None
     try:
-        url = f"{SUPABASE_URL}/rest/v1/analysis_jobs?select=*&file_id=eq.{file_id}"
+        url = f"{SUPABASE_URL}/rest/v1/analysis_jobs?select=*&file_id=eq.{urllib.parse.quote(str(file_id), safe='')}"
         resp = _request_with_retry("GET", url, timeout=4.0, max_retries=2)
         if resp and resp.status_code == 200:
             rows = resp.json()

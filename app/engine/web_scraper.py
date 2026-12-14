@@ -412,7 +412,7 @@ def fetch_semantic_scholar(probe, cutoff_year=None):
         }
         s2_key = _next_s2_key()
         s2_headers = {"x-api-key": s2_key} if s2_key else {}
-        res = requests.get(url, params=params, headers=s2_headers, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get(url, params=params, headers=s2_headers, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             data = res.json()
             for paper in data.get('data', []):
@@ -447,7 +447,7 @@ def fetch_crossref(probe, cutoff_year=None):
         }
         if cutoff_year:
             params["filter"] = f"until-pub-date:{cutoff_year}-12-31"
-        res = requests.get(url, params=params, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get(url, params=params, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             data = res.json()
             for item in data.get('message', {}).get('items', []):
@@ -485,7 +485,7 @@ def fetch_openalex(probe, cutoff_year=None):
             "select": "id,title,open_access,primary_location,abstract_inverted_index",
             "mailto": "research_open_plagiarism@university.edu"
         }
-        res = requests.get("https://api.openalex.org/works", params=params, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get("https://api.openalex.org/works", params=params, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             data = res.json()
             for work in data.get("results", []):
@@ -628,7 +628,7 @@ def fetch_doaj(probe, cutoff_year=None):
         words = probe.split()
         short_probe = " ".join(words[:6])
         url = "https://doaj.org/api/search/articles/" + requests.utils.quote(short_probe)
-        res = requests.get(url, params={"pageSize": 5}, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get(url, params={"pageSize": 5}, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             data = res.json()
             results = data.get('results', [])
@@ -669,7 +669,7 @@ def fetch_arxiv(probe, cutoff_year=None):
             "start": 0,
             "max_results": 3
         }
-        res = requests.get(search_url, params=params, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get(search_url, params=params, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             entries = _re.findall(r'<entry>(.*?)</entry>', res.text, _re.S)
             for entry in entries:
@@ -702,7 +702,7 @@ def fetch_europe_pmc(probe, cutoff_year=None):
             "resultType": "core"
         }
         headers = {"User-Agent": "OpenPlagiarismBot/4.0 (mailto:research_open_plagiarism@university.edu)"}
-        res = requests.get(url, params=params, headers=headers, timeout=3)
+        res = _get_session().get(url, params=params, headers=headers, timeout=3)
         if res.status_code == 200:
             data = res.json()
             results = data.get("resultList", {}).get("result", [])
@@ -730,7 +730,7 @@ def fetch_onesearch_id(probe, cutoff_year=None):
             "type": "all",
             "limit": 5
         }
-        res = requests.get(url, params=params, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get(url, params=params, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             data = res.json()
             docs = data.get("data", []) or data.get("docs", [])
@@ -769,7 +769,7 @@ def fetch_neliti(probe, cutoff_year=None):
         short_probe = " ".join(probe.split()[:8])
         url = f"https://www.neliti.com/id/search?q={requests.utils.quote(short_probe)}"
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-        res = requests.get(url, headers=headers, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get(url, headers=headers, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             from bs4 import BeautifulSoup
             soup = BeautifulSoup(res.text, 'html.parser')
@@ -802,7 +802,7 @@ def fetch_moraref(probe, cutoff_year=None):
         api_url = "https://search.apps.kemenag.go.id/api/v1/documents"
         params = {"q": short_probe, "limit": 10, "source": "moraref"}
         try:
-            res = requests.get(api_url, params=params, timeout=_REQUEST_TIMEOUT)
+            res = _get_session().get(api_url, params=params, timeout=_REQUEST_TIMEOUT)
             if res.status_code == 200:
                 data = res.json()
                 docs = data.get("data", data.get("documents", data.get("results", [])))
@@ -826,7 +826,7 @@ def fetch_moraref(probe, cutoff_year=None):
             try:
                 oai_url = "https://moraref.kemenag.go.id/oai"
                 oai_params = {"verb": "ListRecords", "metadataPrefix": "oai_dc", "set": "moraref"}
-                res = requests.get(oai_url, params=oai_params, timeout=_REQUEST_TIMEOUT)
+                res = _get_session().get(oai_url, params=oai_params, timeout=_REQUEST_TIMEOUT)
                 if res.status_code == 200:
                     import xml.etree.ElementTree as ET
                     root = ET.fromstring(res.text)
@@ -866,7 +866,7 @@ def fetch_base(probe, cutoff_year=None):
         import urllib.parse
         api_url = "https://api.base-search.net/cgi-bin/BaseHttpSearchInterface.fcgi"
         params = {"func": "PerformSearch", "query": short_probe, "format": "json", "limit": "10", "boost": "dc.description"}
-        res = requests.get(api_url, params=params, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get(api_url, params=params, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             data = res.json()
             docs = data.get("result", data.get("docs", data.get("records", [])))
@@ -962,7 +962,7 @@ def fetch_indonesian_ethesis(probe, cutoff_year=None):
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         for repo_name, search_url, rtype in repos:
             try:
-                res = requests.get(search_url, timeout=3.5, headers=headers, verify=True)
+                res = _get_session().get(search_url, timeout=3.5, headers=headers, verify=True)
                 if res.status_code != 200:
                     continue
                 soup = BeautifulSoup(res.text, "html.parser")
@@ -1101,7 +1101,7 @@ def fetch_core_ac_uk(probe, cutoff_year=None):
         # Endpoint publik CORE (tanpa key, rate terbatas tapi cukup untuk pelengkap)
         url = "https://api.core.ac.uk/v3/search/works"
         params = {"q": short_probe, "limit": 5}
-        res = requests.get(url, params=params, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get(url, params=params, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             data = res.json()
             for item in (data.get("results") or [])[:5]:
@@ -1135,7 +1135,7 @@ def fetch_semantic_scholar_citations(probe, cutoff_year=None):
         }
         s2_key = _next_s2_key()
         headers = {"x-api-key": s2_key} if s2_key else {}
-        res = requests.get(url, params=params, headers=headers, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get(url, params=params, headers=headers, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             for paper in res.json().get("data", []):
                 pdf = (paper.get("openAccessPdf") or {}).get("url")
@@ -1173,7 +1173,7 @@ def fetch_google_scholar_serpapi(probe, cutoff_year=None):
         if cutoff_year:
             params["as_ylo"] = str(max(1990, cutoff_year - 20))
             params["as_yhi"] = str(cutoff_year)
-        res = requests.get("https://serpapi.com/search", params=params, timeout=_REQUEST_TIMEOUT)
+        res = _get_session().get("https://serpapi.com/search", params=params, timeout=_REQUEST_TIMEOUT)
         if res.status_code == 200:
             data = res.json()
             for item in (data.get("organic_results") or [])[:5]:

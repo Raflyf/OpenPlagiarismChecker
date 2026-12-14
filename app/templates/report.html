@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <title>Open Source Plagiarism - Originality Report</title>
     <style>
@@ -347,6 +348,18 @@
     <div class="divider-thin" style="margin-top:2px;"></div>
     {% endif %}
 
+    {% if data.phrases and data.phrases|length > 0 %}
+    <div class="section-title">MATCH OVERVIEW (Klik Nomor untuk ke Sumber)</div>
+    <div style="margin: 8px 0 20px 0; font-size: 12px; line-height: 1.7;">
+        {% for ph in data.phrases %}
+        <div><a href="#src-{{ ph.badge }}" style="color: #b45309; text-decoration: none; font-weight: 700;">{{ ph.badge if ph.badge else '?' }}</a>
+        <span style="color: #374151;">{{ ph.text[:140] }}</span>
+        <span style="color: #9ca3af;">· {{ ph.source_domain }}{% if ph.method == 'semantic' %} · parafrasa{% endif %}</span></div>
+        {% endfor %}
+    </div>
+    <div class="divider-thin" style="margin-top:2px;"></div>
+    {% endif %}
+
     <!-- [FITUR 26 Sep] SELF-EXCLUSION INFO — transparansi sumber yang dikecualikan -->
     {% if data.self_excluded_sources and data.self_excluded_sources|length > 0 %}
     <div style="background: #eff6ff; border-left: 4px solid #3b82f6; padding: 14px; margin: 20px 0; border-radius: 4px;">
@@ -366,14 +379,14 @@
         <p style="color: #666; margin-top: 30px;">Tidak ditemukan kemiripan signifikan. Dokumen ini sangat orisinal.</p>
     {% else %}
         {% for source in data.sources %}
-        <div class="source-item">
+        <div class="source-item" id="src-{{ loop.index }}">
             <div class="source-number color-{{ loop.index0 % 10 }}" style="color: white;">{{ loop.index }}</div>
             <div class="source-content">
                 <!-- Gunakan format URL sederhana untuk title agar mirip format standar -->
                 <div class="source-title color-{{ loop.index0 % 10 }}" style="background-color: transparent;">
                     {{ source.url.split('//')[1].split('/')[0] if '//' in source.url else source.url }}
                 </div>
-                <div class="source-type">Internet</div>
+                <div class="source-type">{{ 'Student Paper' if source.url.startswith('student-paper://') else 'Internet' }}</div>
             </div>
             <div class="source-stats">
                 {{ source.matched_words }} words &mdash; 
@@ -385,9 +398,16 @@
                 {% if source.char_fuzzy_overlap is defined and source.char_fuzzy_overlap %}
                 <div style="font-size: 10px; color: #b45309;">karakter mirip: {{ "%.0f"|format(source.char_fuzzy_overlap * 100) }}%</div>
                 {% endif %}
+                <label style="font-size: 11px; color: #6b7280; display: block; margin-top: 4px;"><input type="checkbox" class="exclude-src" value="{{ source.url }}"> Kecualikan dari skor</label>
             </div>
         </div>
         {% endfor %}
+    {% endif %}
+
+    {% if data.sources|length > 0 %}
+    <div style="margin: 18px 0; text-align: right;">
+        <button id="rescoreBtn" style="background-color: #374151; color: white; border: none; padding: 8px 16px; border-radius: 6px; font-size: 12px; cursor: pointer;">Hitung Ulang Tanpa Sumber Terpilih</button>
+    </div>
     {% endif %}
 </div>
 
@@ -412,6 +432,25 @@
             document.body.classList.add('dark-mode');
             updateThemeIcon(true);
         }
+    });
+    // Exclude sources + rescore (ala Turnitin): server menghitung ulang dari korpus beku.
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('#rescoreBtn');
+        if (!btn) return;
+        const checked = Array.from(document.querySelectorAll('.exclude-src:checked')).map(cb => cb.value);
+        if (!checked.length) { alert('Pilih minimal satu sumber untuk dikecualikan.'); return; }
+        if (!confirm('Hitung ulang skor tanpa ' + checked.length + ' sumber terpilih?')) return;
+        const fd = new FormData();
+        fd.append('exclude_sources', JSON.stringify(checked));
+        fd.append('csrf_token', document.querySelector('meta[name="csrf-token"]').content);
+        btn.textContent = 'Menghitung ulang...';
+        fetch('/rescore/{{ file_id }}', { method: 'POST', body: fd })
+            .then(r => r.json().then(d => ({ status: r.status, body: d })))
+            .then(({ status, body }) => {
+                if (status === 200 && body.success) { location.reload(); }
+                else { alert(body.error || 'Hitung ulang gagal.'); location.reload(); }
+            })
+            .catch(() => { alert('Hitung ulang gagal (jaringan).'); location.reload(); });
     });
 </script>
 

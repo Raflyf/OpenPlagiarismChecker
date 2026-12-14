@@ -114,6 +114,9 @@ class SimilarityCalculator:
         self.current_hash = current_hash
         self.excluded_self_sources = []
         self.exclude_small = False
+        # Filter small-match ala Turnitin (opt-in, default 0 = perilaku lama):
+        # run kecocokan kontinu lebih pendek dari nilai ini tidak dihitung.
+        self.small_match_words = 0
         self.use_semantic = False
         self.semantic_threshold = "auto"
         self.semantic_max_sources = None
@@ -140,6 +143,33 @@ class SimilarityCalculator:
     def set_exclude_small(self, exclude_small):
         self.exclude_small = exclude_small
         return self
+
+    def set_small_match_words(self, n):
+        try:
+            self.small_match_words = max(0, int(n))
+        except (TypeError, ValueError):
+            self.small_match_words = 0
+        return self
+
+    def _filter_small_runs(self, match_array):
+        """Nolkan run kecocokan kontinu yang lebih pendek dari small_match_words."""
+        min_words = self.small_match_words
+        if not min_words:
+            return match_array
+        n = len(match_array)
+        i = 0
+        while i < n:
+            if not match_array[i]:
+                i += 1
+                continue
+            j = i
+            while j < n and match_array[j]:
+                j += 1
+            if j - i < min_words:
+                for k in range(i, j):
+                    match_array[k] = False
+            i = j
+        return match_array
 
     def set_semantic(self, use_semantic, threshold="auto", max_sources=None):
         self.use_semantic = use_semantic
@@ -250,6 +280,7 @@ class SimilarityCalculator:
                         is_matched_source[j] = True
                         
             self._fill_gaps(is_matched_source)
+            self._filter_small_runs(is_matched_source)
                         
             matched_word_count = sum(is_matched_source)
             percentage = (matched_word_count / self.total_doc_words) * 100.0
@@ -278,6 +309,7 @@ class SimilarityCalculator:
                     is_matched_global[j] = True
 
         self._fill_gaps(is_matched_global)
+        self._filter_small_runs(is_matched_global)
 
         plagiarized_sentences_data = []
         current_phrase = []
@@ -688,12 +720,13 @@ def compute_char_fuzzy_overlap(doc_text: str, source_text: str, doc_grams=None) 
     return overlap / len(doc_grams)
 
 
-def calculate_similarity(doc_text, corpus, exclude_small=False, use_semantic=False, semantic_threshold="auto", semantic_max_sources=None, min_source_overlap=1, is_cancelled_cb=None):
+def calculate_similarity(doc_text, corpus, exclude_small=False, use_semantic=False, semantic_threshold="auto", semantic_max_sources=None, min_source_overlap=1, is_cancelled_cb=None, small_match_words=0):
     """
     Backwards compatibility function that uses the SimilarityCalculator.
     """
     calculator = SimilarityCalculator(doc_text, corpus)
     calculator.set_exclude_small(exclude_small)
+    calculator.set_small_match_words(small_match_words)
     calculator.set_semantic(use_semantic, semantic_threshold, semantic_max_sources)
     calculator.set_min_source_overlap(min_source_overlap)
     calculator.set_cancel_callback(is_cancelled_cb)

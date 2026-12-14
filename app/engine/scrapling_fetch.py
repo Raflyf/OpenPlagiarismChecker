@@ -105,8 +105,11 @@ def _fetch_stealthy(url: str) -> str:
         from scrapling.fetchers import StealthyFetcher
 
         try:
+            # Timeout StealthyFetcher dalam MILIDETIK (semantik Playwright),
+            # berbeda dengan Fetcher yang memakai detik — terbukti empiris:
+            # nilai 30 membuat goto timeout 30ms dan tier selalu kosong.
             page = StealthyFetcher.fetch(
-                url, headless=True, disable_resources=True, block_ads=True, timeout=_TIMEOUT * 2
+                url, headless=True, disable_resources=True, block_ads=True, timeout=_TIMEOUT * 1000
             )
         except TypeError:
             page = StealthyFetcher.fetch(url, headless=True)

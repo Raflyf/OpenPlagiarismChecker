@@ -352,7 +352,7 @@ def generate_report_pdf(original_pdf_path, output_pdf_path, data):
                 
             # Print URL
             report_page.insert_text((margin_left + 25, y_pos), url_clean, fontsize=12, fontname="helv", color=color)
-            report_page.insert_text((margin_left + 25, y_pos + 12), "Internet", fontsize=8, fontname="helv", color=(0.5, 0.5, 0.5))
+            report_page.insert_text((margin_left + 25, y_pos + 12), "Student Paper" if source.get('url', '').startswith('student-paper://') else "Internet", fontsize=8, fontname="helv", color=(0.5, 0.5, 0.5))
             
             # Print persentase di kanan
             percent_str = f"< 1%" if source['percentage'] < 1 else f"{int(source['percentage'])}%"
