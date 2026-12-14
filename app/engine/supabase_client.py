@@ -94,6 +94,9 @@ def get_bank_urls_supabase():
         base_url = f"{SUPABASE_URL}/rest/v1/corpus_bank?select=url"
         
         def fetch_chunk(offset):
+            # None = gagal (dibedakan dari halaman kosong sah []) — kegagalan
+            # parsial tidak boleh menyamar sebagai akhir paginasi lalu
+            # ter-cache sebagai daftar URL utuh (reaudit N9).
             try:
                 resp = _request_with_retry("GET", f"{base_url}&limit=1000&offset={offset}", timeout=6.0, max_retries=2)
                 if resp and resp.status_code == 200:
@@ -101,12 +104,14 @@ def get_bank_urls_supabase():
                     return [r['url'] for r in rows if 'url' in r]
             except Exception:
                 pass
-            return []
+            return None
 
         first_batch = fetch_chunk(0)
+        if first_batch is None:
+            return None
         if not first_batch:
             return set()
-            
+
         all_urls = set(first_batch)
         if len(first_batch) < 1000:
             return all_urls
@@ -117,18 +122,17 @@ def get_bank_urls_supabase():
             while True:
                 offsets = [current_offset + i * 1000 for i in range(batch_step)]
                 results = list(executor.map(fetch_chunk, offsets))
-                has_data = False
+                finished = False
                 for chunk in results:
-                    if chunk:
-                        all_urls.update(chunk)
-                        has_data = True
-                        if len(chunk) < 1000:
-                            return all_urls
-                if not has_data:
-                    break
+                    if chunk is None:
+                        return None  # gagal sebagian: jangan sajikan parsial sebagai utuh
+                    all_urls.update(chunk)
+                    if len(chunk) < 1000:
+                        finished = True
+                        break
+                if finished:
+                    return all_urls
                 current_offset += batch_step * 1000
-                
-        return all_urls
     except Exception as e:
         logger.warning(f"[Supabase] Warning get_bank_urls: {e}")
     return None

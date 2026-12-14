@@ -138,12 +138,20 @@ def get_bank_urls() -> Set[str]:
     except Exception as e:
         logger.info("[Bank] Warning read bank_urls local: %s", e)
 
-    if supa_urls := get_bank_urls_supabase():
+    supa_urls = get_bank_urls_supabase()
+    # Hanya cache bila fetch Supabase utuh (atau Supabase memang tidak
+    # dikonfigurasi): hasil parsial/gagal tidak boleh bertahan 120 dtk
+    # sebagai daftar lengkap (reaudit N9).
+    from .supabase_client import is_supabase_configured as _supa_configured
+
+    _cache_ok = supa_urls is not None or not _supa_configured()
+    if supa_urls:
         urls.update(supa_urls)
 
-    with _bank_lock:
-        _BANK_URLS_CACHE["urls"] = set(urls)
-        _BANK_URLS_CACHE["ts"] = time.time()
+    if _cache_ok:
+        with _bank_lock:
+            _BANK_URLS_CACHE["urls"] = set(urls)
+            _BANK_URLS_CACHE["ts"] = time.time()
     return urls
 
 def get_bank_texts(target_urls: list[str]) -> Dict[str, str]:

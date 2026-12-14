@@ -340,6 +340,58 @@ def test_dash_tokens_do_not_break_ngram_matching():
     assert score > 99.0
 
 
+# --- Reaudit N9: partial Supabase pagination failure must not look complete ---
+
+def test_bank_urls_pagination_failure_returns_none(monkeypatch):
+    import engine.supabase_client as sc
+
+    monkeypatch.setattr(sc, "is_supabase_configured", lambda: True)
+
+    class FakeResp:
+        def __init__(self, rows):
+            self.status_code = 200
+            self._rows = rows
+
+        def json(self):
+            return self._rows
+
+    def fake_retry(method, url, **kw):
+        if "offset=1000" in url:
+            return None  # chunk gagal (setelah retry internal)
+        return FakeResp([{"url": f"https://x/{i}"} for i in range(1000)])
+
+    monkeypatch.setattr(sc, "_request_with_retry", fake_retry)
+    assert sc.get_bank_urls_supabase() is None
+
+
+def test_bank_urls_pagination_success(monkeypatch):
+    import engine.supabase_client as sc
+
+    monkeypatch.setattr(sc, "is_supabase_configured", lambda: True)
+
+    class FakeResp:
+        def __init__(self, rows):
+            self.status_code = 200
+            self._rows = rows
+
+        def json(self):
+            return self._rows
+
+    def fake_retry(method, url, **kw):
+        import re as _re
+
+        off = int(_re.search(r"offset=(\d+)", url).group(1))
+        if off == 0:
+            return FakeResp([{"url": f"https://x/{i}"} for i in range(1000)])
+        if off == 1000:
+            return FakeResp([{"url": f"https://x/{i}"} for i in range(1000, 1005)])
+        return FakeResp([])
+
+    monkeypatch.setattr(sc, "_request_with_retry", fake_retry)
+    urls = sc.get_bank_urls_supabase()
+    assert urls is not None and len(urls) == 1005
+
+
 # --- Reaudit: SSRF guard literal cases (incl. CGNAT now blocked) ---
 
 def test_is_safe_url_literals():
