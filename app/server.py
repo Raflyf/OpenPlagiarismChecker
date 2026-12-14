@@ -42,7 +42,7 @@ finally:
 # Load API keys from .env file FIRST before anything else uses them
 load_dotenv()
 
-from flask import Flask, render_template, request, jsonify, send_file, session
+from flask import Flask, render_template, request, jsonify, send_file, session, g
 from werkzeug.utils import secure_filename
 import threading
 import subprocess
@@ -522,6 +522,8 @@ def handle_request_too_large(e):
 
 @app.before_request
 def csrf_protect():
+    # Nonce CSP per-request untuk blok <script> inline (lihat add_security_headers).
+    g.csp_nonce = secrets.token_urlsafe(16)
     # Pastikan sesi selalu memiliki csrf_token
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_hex(32)
@@ -543,7 +545,7 @@ def get_csrf_token():
 def inject_csrf_token():
     if "csrf_token" not in session:
         session["csrf_token"] = secrets.token_hex(32)
-    return dict(csrf_token=session["csrf_token"])
+    return dict(csrf_token=session["csrf_token"], csp_nonce=getattr(g, "csp_nonce", ""))
 
 @app.after_request
 def add_security_headers(response):
@@ -553,14 +555,15 @@ def add_security_headers(response):
     response.headers['X-XSS-Protection'] = '1; mode=block'
     response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
     response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
-    # [AUDIT FIX 26 Sep] 'unsafe-eval' DIHAPUS — aplikasi tidak memakai eval()/new Function().
-    # 'unsafe-inline' pada script-src masih diperlukan karena template memakai atribut
-    # onclick/onchange inline (10 handler di index.html). Menghapusnya butuh refactor
-    # event delegation; dicatat sebagai utang teknis. 'unsafe-eval' tetap dihapus karena
-    # murni menambah permukaan serangan XSS tanpa manfaat.
+    # CSP script-src kini nonce-based (audit 2026-12-14): handler inline sudah
+    # diganti delegasi event [data-action], blok <script> membawa nonce
+    # per-request. 'unsafe-eval' tetap dihapus. style-src masih 'unsafe-inline'
+    # (atribut style & blok <style>) — utang teknis yang tersisa.
+    _nonce = getattr(g, 'csp_nonce', '')
+    _script_src = f"'self' 'nonce-{_nonce}' https://fonts.googleapis.com" if _nonce else "'self' 'unsafe-inline' https://fonts.googleapis.com"
     response.headers['Content-Security-Policy'] = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        f"script-src {_script_src}; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
         "img-src 'self' data:; "

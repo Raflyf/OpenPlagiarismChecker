@@ -387,7 +387,7 @@
 
 <!-- Dark Mode Toggle -->
 <div class="theme-toggle-container">
-    <button class="theme-toggle-btn" id="themeToggleBtn" onclick="toggleTheme()" aria-label="Toggle Dark Mode" title="Switch Theme">
+    <button class="theme-toggle-btn" id="themeToggleBtn" data-action="toggle-theme" aria-label="Toggle Dark Mode" title="Switch Theme">
         <svg id="moonIcon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: block;">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
         </svg>
@@ -410,13 +410,13 @@
 <div class="main-container">
     <div class="top-title">CEK PLAGIASI NO-REPOSITORY</div>
     
-        <div class="upload-area" onclick="document.getElementById('fileInput').click()" id="dropZone" role="button" tabindex="0" aria-label="Area unggah dokumen">
+        <div class="upload-area" data-action="open-picker" id="dropZone" role="button" tabindex="0" aria-label="Area unggah dokumen">
             <div class="upload-buttons">
-                <button class="btn btn-blue" aria-label="Unggah File Dokumen" onclick="event.stopPropagation(); document.getElementById('fileInput').click()">
+                <button class="btn btn-blue" aria-label="Unggah File Dokumen" data-action="open-picker">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                     Unggah File
                 </button>
-                <button class="btn btn-red" aria-label="Hapus File Terpilih" onclick="event.stopPropagation(); resetFile()">
+                <button class="btn btn-red" aria-label="Hapus File Terpilih" data-action="reset-file">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                     Hapus Semua
                 </button>
@@ -426,7 +426,7 @@
             <p class="upload-subtitle" id="fileSub">TARIK FILE MU KESINI / KLIK AJA DISINI</p>
             <p class="upload-ext" id="fileExt">Hanya menerima format .pdf, .docx, .doc</p>
             
-            <input type="file" id="fileInput" accept=".pdf, .docx, .doc" onchange="fileSelected()" aria-label="Input berkas dokumen">
+            <input type="file" id="fileInput" accept=".pdf, .docx, .doc" aria-label="Input berkas dokumen">
         </div>
         
         <div class="filter-section">
@@ -451,14 +451,14 @@
                 <span id="frozenTitleText">Dokumen Dikenali</span>
             </div>
             <div class="frozen-radio-group">
-                <label id="lblFrozen" class="selected" onclick="selectFrozenOption('frozen')">
+                <label id="lblFrozen" class="selected" data-action="select-frozen" data-value="frozen">
                     <input type="radio" name="corpusChoice" value="frozen" checked>
                     <div>
                         <div>Gunakan Korpus Beku (Lebih Cepat)</div>
                         <div class="radio-desc" id="frozenDesc">Menggunakan data sumber yang sudah tersimpan.</div>
                     </div>
                 </label>
-                <label id="lblScrape" onclick="selectFrozenOption('scrape')">
+                <label id="lblScrape" data-action="select-frozen" data-value="scrape">
                     <input type="radio" name="corpusChoice" value="scrape">
                     <div>
                         <div>Scrape Ulang dari Internet</div>
@@ -469,7 +469,7 @@
         </div>
         
         <div class="submit-container">
-            <button class="btn-submit" id="submitBtn" onclick="uploadFile()">
+            <button class="btn-submit" id="submitBtn" data-action="upload">
                 SUBMIT
                 <div class="badge" id="fileCount">0</div>
             </button>
@@ -480,7 +480,7 @@
     <div class="recent-result-box card" id="recentResultBox" style="display: none; margin-top: 25px; padding: 25px; text-align: center;">
         <h3 class="section-title" style="margin-top: 0; margin-bottom: 10px;">Riwayat Pengecekan Terakhir (Tersimpan di Browser)</h3>
         <p class="upload-subtitle" style="margin-bottom: 15px; font-size: 13px;">Anda memiliki hasil analisis dokumen yang sudah selesai diproses.</p>
-        <button onclick="openLastReport()" class="btn btn-blue" style="margin: 0 auto; justify-content: center; width: 100%; max-width: 250px;">
+        <button data-action="open-last-report" class="btn btn-blue" style="margin: 0 auto; justify-content: center; width: 100%; max-width: 250px;">
             Buka Laporan Terakhir
         </button>
     </div>
@@ -500,12 +500,35 @@
         <span id="timerText" style="color: #b91c1c; font-size: 13px; font-weight: bold;">00:00</span>
     </div>
 
-    <button id="cancelBtn" aria-label="Batalkan proses pengecekan" onclick="cancelProcessing()" style="margin-top: 25px; padding: 10px 24px; background-color: #dc2626; color: white; border: none; border-radius: 8px; font-weight: bold; font-size: 13px; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 6px rgba(239,68,68,0.3);">
+    <button id="cancelBtn" aria-label="Batalkan proses pengecekan" data-action="cancel" style="margin-top: 25px; padding: 10px 24px; background-color: #dc2626; color: white; border: none; border-radius: 8px; font-weight: bold; font-size: 13px; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 6px rgba(239,68,68,0.3);">
         BATALKAN PROSES
     </button>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
+    // Delegasi event terpusat — CSP script-src nonce-based tanpa 'unsafe-inline',
+    // sehingga atribut onclick/onchange tidak lagi dipakai. closest() mengambil
+    // aksi terdalam saja, mereproduksi semantik stopPropagation lama.
+    document.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-action]');
+        if (!el) return;
+        const action = el.getAttribute('data-action');
+        if (action === 'open-picker') {
+            document.getElementById('fileInput').click();
+        } else if (action === 'reset-file') {
+            resetFile();
+        } else if (action === 'toggle-theme') {
+            toggleTheme();
+        } else if (action === 'select-frozen') {
+            selectFrozenOption(el.getAttribute('data-value'));
+        } else if (action === 'upload') {
+            uploadFile();
+        } else if (action === 'open-last-report') {
+            openLastReport();
+        } else if (action === 'cancel') {
+            cancelProcessing();
+        }
+    });
     let selectedFile = null;
     let frozenDetected = false;
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
@@ -650,6 +673,8 @@
         }
     });
     
+    document.getElementById('fileInput').addEventListener('change', fileSelected);
+
     function resetFile() {
         selectedFile = null;
         frozenDetected = false;
