@@ -32,7 +32,7 @@ import time
 import sqlite3
 import logging
 import threading
-from typing import Dict, List, Tuple
+from typing import Dict
 
 logger = logging.getLogger(__name__)
 
@@ -173,17 +173,3 @@ def repository_stats() -> Dict[str, int]:
     except Exception:
         return {"documents": 0, "total_words": 0}
 
-
-def clear_repository() -> bool:
-    """Kosongkan repositori (untuk privasi / reset)."""
-    try:
-        _init_db()
-        with _lock:
-            with sqlite3.connect(_REPO_DB_PATH, timeout=10.0) as conn:
-                conn.execute("DELETE FROM papers")
-                conn.commit()
-        logger.info("[StudentRepo] Repositori dikosongkan.")
-        return True
-    except Exception as e:
-        logger.warning("[StudentRepo] Gagal mengosongkan: %s", e)
-        return False

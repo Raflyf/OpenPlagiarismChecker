@@ -6,7 +6,6 @@ import os
 import requests
 import time
 import json
-import uuid
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # test_documents berada di dalam folder app/

@@ -3,7 +3,6 @@ import logging
 
 logger = logging.getLogger(__name__)
 import time
-import random
 import requests
 import warnings
 import urllib.parse
@@ -76,23 +75,6 @@ def _get_session():
 _BANK_JSON_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "corpus_bank", "bank.json")
 _BANK_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "corpus_bank", "bank.db")
 _bank_lock = _threading.Lock()  # lindungi mutasi DB dari race antar-thread
-_byte_lock = _threading.Lock()
-_global_download_bytes = 0
-
-def _reset_download_bytes():
-    global _global_download_bytes
-    with _byte_lock:
-        _global_download_bytes = 0
-
-def _add_download_bytes(b):
-    global _global_download_bytes
-    with _byte_lock:
-        _global_download_bytes += b
-
-def _get_download_bytes():
-    with _byte_lock:
-        return _global_download_bytes
-
 _bank_initialized = False
 
 def init_bank_db():
@@ -564,7 +546,7 @@ def fetch_ddgs(probe, cutoff_year=None):
         # Kita gunakan Fuzzy Search di Search Engine dengan potongan 8 kata (standar industri), bukan 15 kata!
         short_probe = " ".join(probe.split()[:8])
 
-        import random, hashlib
+        import hashlib
         # DETERMINISME: pilih varian query berdasarkan hash STABIL probe. Python hash()
         # bawaan di-randomisasi per-proses (PYTHONHASHSEED) sehingga TIDAK reproducible
         # antar run; hashlib.md5 stabil. Probe sama -> varian sama -> korpus reproducible.
@@ -1432,36 +1414,6 @@ def get_candidate_urls(sentences, max_probes=100, progress_cb=None, cutoff_year=
     logger.info(f"[API] Berhasil menarik {len(preloaded_corpus)} abstrak jurnal dan {len(urls)} link web publik.")
     return list(urls), preloaded_corpus
 
-class AdaptiveThreadPool:
-    """Dynamic thread pool yang menyesuaikan ukuran berdasarkan rasio timeout."""
-    def __init__(self, min_workers=2, max_workers=8, cooldown=30):
-        self.min_workers = min_workers
-        self.max_workers = max_workers
-        self.current_workers = max_workers
-        self.cooldown = cooldown
-        self.recent_timeouts = []
-        self._last_adjust = 0.0
-
-    def get_workers(self):
-        now = __import__('time').time()
-        if now - self._last_adjust < self.cooldown:
-            return self.current_workers
-        self._last_adjust = now
-        if not self.recent_timeouts:
-            return self.current_workers
-        rate = sum(self.recent_timeouts) / len(self.recent_timeouts)
-        if rate > 0.3:
-            self.current_workers = max(self.min_workers, self.current_workers - 2)
-        elif rate < 0.1 and self.current_workers < self.max_workers:
-            self.current_workers += 1
-        self.recent_timeouts = []
-        return self.current_workers
-
-    def record_timeout(self, occurred):
-        self.recent_timeouts.append(1 if occurred else 0)
-        if len(self.recent_timeouts) > 20:
-            self.recent_timeouts.pop(0)
-
 
 
 def _safe_get_following_redirects(url, timeout, headers, max_redirects=5):
@@ -1562,7 +1514,6 @@ def scrape_url(url):
                 if chunk:
                     content += chunk
                     total_bytes += len(chunk)
-                    _add_download_bytes(len(chunk))
                 if len(content) > 20 * 1024 * 1024:
                     break
                 if time.time() - start_download > 10:

@@ -1,8 +1,8 @@
-import os, sys, time, json, re, glob
+import os, sys, json, re, glob
 os.environ["PYTHONIOENCODING"] = "utf-8"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from engine.extractor import extract_text_auto, get_sentences
+from engine.extractor import extract_text_auto
 import engine.shingling as shingling
 from engine.shingling import calculate_similarity
 import engine.semantic_similarity as sem_sim

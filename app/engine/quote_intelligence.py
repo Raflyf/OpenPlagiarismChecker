@@ -1,8 +1,9 @@
 """
-Quote Intelligence, Self-Exclusion & Matched Text Extraction
+Quote Intelligence & Self-Exclusion
 =============================================================
 
-Tiga fitur Turnitin-parity dalam satu modul:
+Dua fitur Turnitin-parity dalam satu modul (matched-text diisi langsung
+oleh shingling.SimilarityCalculator):
 
 1. **Quote Intelligence** — Turnitin membedakan kutipan yang DISITASI
    (ada atribusi seperti "(Smith, 2024)" atau "menurut Smith (2024)")
@@ -13,10 +14,6 @@ Tiga fitur Turnitin-parity dalam satu modul:
    milik dokumen yang sama (mis. mahasiswa submit bab per bab, atau
    revisi). Turnitin punya opsi ini di pengaturan.
 
-3. **Matched Text Extraction** — tampilkan teks sumber yang cocok agar
-   pengguna bisa memverifikasi sendiri (Turnitin menampilkan ini
-   side-by-side). Data matched_text sudah ada di semantic matches; modul
-   ini mengekstraknya untuk N-Gram matches juga.
 """
 
 import re
@@ -168,56 +165,3 @@ def is_self_match(source_url: str, current_filename: str, current_hash: str) -> 
         return True
 
     return False
-
-
-# ============================================================================
-# 3. MATCHED TEXT EXTRACTION (untuk N-Gram, selain semantic yang sudah ada)
-# ============================================================================
-
-def extract_matched_snippets(doc_words: list, is_matched: list, source_text: str,
-                             min_words: int = 8, max_snippets: int = 5) -> list:
-    """Ekstrak potongan teks dokumen yang match dengan sumber tertentu.
-
-    Mengembalikan list dict {document_text, source_text} — pasangan teks yang
-    cocok untuk ditampilkan side-by-side (seperti Turnpaper's match overview).
-    """
-    if not doc_words or not is_matched or not source_text:
-        return []
-
-    source_lower = source_text.lower()
-    snippets = []
-    start = None
-
-    for i, matched in enumerate(is_matched):
-        if matched and start is None:
-            start = i
-        elif not matched and start is not None:
-            length = i - start
-            if length >= min_words:
-                snippet = " ".join(doc_words[start:i])
-                # Cari padanan di teks sumber (potongan awal saja untuk verifikasi)
-                probe = " ".join(doc_words[start:start + min(10, length)]).lower()
-                src_idx = source_lower.find(probe)
-                if src_idx >= 0:
-                    src_snippet = source_text[src_idx:src_idx + len(snippet) + 60]
-                else:
-                    src_snippet = ""
-                snippets.append({
-                    "document_text": snippet[:400],
-                    "source_text": src_snippet[:400] if src_snippet else "(teks sumber tidak dapat diambil ulang)",
-                    "word_count": length,
-                })
-                if len(snippets) >= max_snippets:
-                    return snippets
-            start = None
-
-    # Sisa di akhir dokumen
-    if start is not None and len(doc_words) - start >= min_words:
-        snippet = " ".join(doc_words[start:])
-        snippets.append({
-            "document_text": snippet[:400],
-            "source_text": "(akhir dokumen)",
-            "word_count": len(doc_words) - start,
-        })
-
-    return snippets[:max_snippets]

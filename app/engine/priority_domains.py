@@ -70,10 +70,6 @@ CONFIRMED_ACADEMIC_DOMAINS = [
     "seminar-id.com", "pertanian.go.id",
 ]
 
-# Set gabungan untuk pengecekan cepat prioritas saat menyortir hasil DDG.
-ALL_PRIORITY_DOMAINS = set(PRIORITY_REPOSITORIES) | set(CONFIRMED_ACADEMIC_DOMAINS)
-
-
 def domain_priority(url: str) -> int:
     """
     Kembalikan skor prioritas domain (semakin tinggi semakin diutamakan) untuk

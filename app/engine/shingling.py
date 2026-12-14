@@ -101,9 +101,6 @@ def get_ngrams_cached(text: str, n: int = NGRAM_SIZE) -> list[str]:
 def get_ngrams(text: str, n: int = NGRAM_SIZE) -> list[str]:
     return get_ngrams_cached(text, n)
 
-def get_shingles(text: str, n: int = NGRAM_SIZE) -> set[str]:
-    return set(get_ngrams_cached(text, n))
-
 
 class SimilarityCalculator:
     """Builder pattern class for calculating plagiarism similarity. (Phase 4 #3)"""

@@ -1,7 +1,6 @@
 import os
 import sys
 import time
-import math
 import uuid
 import json
 import hashlib
@@ -54,7 +53,7 @@ try:
     from engine.web_scraper import get_candidate_urls, scrape_all_candidates
     from engine.shingling import calculate_similarity, SimilarityCalculator
     from engine.pdf_generator import generate_report_pdf
-    from engine.supabase_client import save_job_status_supabase, get_job_status_supabase
+    from engine.supabase_client import save_job_status_supabase, get_job_status_supabase, cleanup_old_jobs_supabase
     from engine.student_repo import (
         save_document as student_repo_save,
         check_against_repository as student_repo_check,
@@ -67,7 +66,6 @@ finally:
 app = Flask(__name__)
 
 # PROMETHEUS METRICS
-import time as time_mod
 _metric_total_docs = 0
 _metric_total_errors = 0
 _metric_processing_time = 0.0
@@ -202,6 +200,10 @@ def periodic_cleanup_task():
                     del results_db[k]
                 if to_delete:
                     logger.info(f"Cleanup: {len(to_delete)} sesi usang (> {RESULTS_DB_TTL_HOURS} jam) dihapus dari memory.")
+
+            # 3. Bersihkan job lama di Supabase (fungsi sudah ada sejak lama
+            # tetapi tidak pernah dipanggil — retensi result_json tak terbatas).
+            cleanup_old_jobs_supabase(24)
         except Exception as e:
             logger.info(f"Error in periodic cleanup: {e}")
 
@@ -223,7 +225,7 @@ _MAX_CONCURRENT_JOBS = int(os.environ.get("MAX_CONCURRENT_JOBS", "2"))
 _CONCURRENCY_SEMAPHORE = threading.Semaphore(_MAX_CONCURRENT_JOBS)
 
 
-def process_document(file_id, filepath, original_filename, exclude_quotes=True, exclude_biblio=True, exclude_small=False, use_semantic=False, use_internet=True, force_scrape=False, exclude_abstract=True):
+def process_document(file_id, filepath, original_filename, exclude_quotes=True, exclude_biblio=True, exclude_small=False, use_semantic=False, force_scrape=False, exclude_abstract=True):
     def set_progress(pct, msg):
         # Snapshot di dalam lock, POST Supabase (jaringan, bisa lambat) di LUAR
         # lock — sebelumnya lock global tertahan selama POST+retry pada setiap
@@ -715,7 +717,7 @@ def upload_file():
                 'timestamp': time.time(),
                 'filename': filename
             }
-        thread = threading.Thread(target=process_document, args=(file_id, filepath, filename, exclude_quotes, exclude_biblio, exclude_small, use_semantic, True, force_scrape, exclude_abstract), daemon=True)
+        thread = threading.Thread(target=process_document, args=(file_id, filepath, filename, exclude_quotes, exclude_biblio, exclude_small, use_semantic, force_scrape, exclude_abstract), daemon=True)
         thread.start()
         
         return jsonify({'file_id': file_id, 'filename': filename})

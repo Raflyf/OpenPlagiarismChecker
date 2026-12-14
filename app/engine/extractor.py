@@ -4,9 +4,7 @@ import fitz
 fitz.TOOLS.mupdf_display_errors(False)
 import re
 import logging
-import datetime
-import os
-from typing import List, Tuple, Optional
+from typing import List
 
 logger = logging.getLogger(__name__)
 

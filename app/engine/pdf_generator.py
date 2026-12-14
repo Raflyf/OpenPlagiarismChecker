@@ -1,6 +1,5 @@
 import fitz
 import os
-import time
 
 def get_color_for_source(source_id):
     """

@@ -16,12 +16,10 @@ logging.getLogger("sentence_transformers").setLevel(logging.ERROR)
 
 from sentence_transformers import SentenceTransformer, util
 import torch
-import numpy as np
-import gc
 import os
 
 import threading
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any
 
 # Global model instance (loaded once for efficiency)
 _model = None
@@ -49,74 +47,6 @@ def get_model(force_cpu=False):
                 print(f"[!] Model loaded successfully on {device.upper()}.")
                 return loaded_model
     return _model
-
-def calculate_semantic_similarity(sentence1: str, sentence2: str) -> float:
-    """
-    Calculate semantic similarity between two sentences.
-    """
-    model = get_model()
-    try:
-        embedding1 = model.encode(sentence1, convert_to_tensor=True)
-        embedding2 = model.encode(sentence2, convert_to_tensor=True)
-    except Exception as e:
-        if "cuda" in str(e).lower():
-            print(f"[!] CUDA Error ({e}). Fallback ke CPU...")
-            model = get_model(force_cpu=True)
-            embedding1 = model.encode(sentence1, convert_to_tensor=True)
-            embedding2 = model.encode(sentence2, convert_to_tensor=True)
-        else:
-            raise e
-    
-    similarity = util.pytorch_cos_sim(embedding1, embedding2).item()
-    return similarity
-
-def find_semantic_matches(query_sentences: List[str], corpus_sentences: Dict[str, List[str]], threshold: float = 0.88) -> Dict[int, List[Dict[str, Any]]]:
-    model = get_model()
-    print(f"[!] Generating embeddings for {len(query_sentences)} query sentences...")
-    try:
-        query_embeddings = model.encode(query_sentences, convert_to_tensor=True, show_progress_bar=True)
-    except Exception as e:
-        if "cuda" in str(e).lower():
-            print(f"[!] CUDA Error ({e}). Fallback ke CPU...")
-            model = get_model(force_cpu=True)
-            query_embeddings = model.encode(query_sentences, convert_to_tensor=True, show_progress_bar=True)
-        else:
-            raise e
-    
-    semantic_matches = {}
-    for source_url, source_sentences in corpus_sentences.items():
-        if not source_sentences:
-            continue
-            
-        print(f"[!] Checking semantic similarity with {source_url}...")
-        try:
-            source_embeddings = model.encode(source_sentences, convert_to_tensor=True, show_progress_bar=False)
-        except Exception as e:
-            if "cuda" in str(e).lower():
-                print(f"[!] CUDA Error ({e}). Fallback ke CPU...")
-                model = get_model(force_cpu=True)
-                query_embeddings = model.encode(query_sentences, convert_to_tensor=True, show_progress_bar=False)
-                source_embeddings = model.encode(source_sentences, convert_to_tensor=True, show_progress_bar=False)
-            else:
-                raise e
-        
-        similarity_matrix = util.pytorch_cos_sim(query_embeddings, source_embeddings)
-        for query_idx in range(len(query_sentences)):
-            for source_idx in range(len(source_sentences)):
-                similarity_score = similarity_matrix[query_idx][source_idx].item()
-                if similarity_score >= threshold:
-                    if query_idx not in semantic_matches:
-                        semantic_matches[query_idx] = []
-                    semantic_matches[query_idx].append({
-                        'source_url': source_url,
-                        'matched_text': source_sentences[source_idx],
-                        'similarity_score': similarity_score,
-                        'detection_method': 'semantic'
-                    })
-    
-    for query_idx in semantic_matches:
-        semantic_matches[query_idx].sort(key=lambda x: x['similarity_score'], reverse=True)
-    return semantic_matches
 
 def batch_semantic_check(unmatched_sentences: List[str], corpus_sentences: Dict[str, List[str]], threshold: float = 0.88, batch_size: int = 64) -> Dict[int, List[Dict[str, Any]]]:
     if not unmatched_sentences:
