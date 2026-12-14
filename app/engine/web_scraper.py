@@ -117,6 +117,15 @@ def _env_float(name, default):
         return float(default)
 
 
+def _env_int(name, default):
+    """Parse env integer tanpa crash (fallback ke default + warning)."""
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        logger.warning("Env %s tidak valid, memakai default %s", name, default)
+        return int(default)
+
+
 _BANK_URLS_CACHE = {"ts": 0.0, "urls": None}
 _BANK_URLS_TTL_SECONDS = _env_float("BANK_URLS_CACHE_SECONDS", "120")
 
@@ -1309,7 +1318,7 @@ def get_candidate_urls(sentences, max_probes=100, progress_cb=None, cutoff_year=
     global _INDO_REPO_BUDGET
     global _GOOGLE_NATIVE_BUDGET
     with _INDO_REPO_LOCK:
-        _INDO_REPO_BUDGET = 15
+        _INDO_REPO_BUDGET = _env_int("INDO_REPO_BUDGET", 15)
     with _GOOGLE_NATIVE_LOCK:
         _GOOGLE_NATIVE_BUDGET = 5
     # [AUDIT FIX 26 Sep] _FAILED_APIS.clear() dihapus — set itu sudah dihapus karena dead code.
@@ -1423,9 +1432,19 @@ def get_candidate_urls(sentences, max_probes=100, progress_cb=None, cutoff_year=
     probes_done = 0
     
     # Maksimalkan thread CPU ke 32 worker agar API paralel berjalan lebih agresif
+    # Deadline fase probe opsional (PROBE_PHASE_TIMEOUT_SECONDS, default 0=tanpa
+    # batas): provider yang mati total membakar timeout beruntun per probe;
+    # dengan deadline, fase berhenti memakai hasil yang sudah terkumpul.
+    _probe_deadline = _env_int("PROBE_PHASE_TIMEOUT_SECONDS", 0)
+    _probe_t0 = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=32) as executor:
         futures = [executor.submit(fetch_probe_multi, p, cutoff_year) for p in probes]
         for i, future in enumerate(concurrent.futures.as_completed(futures)):
+            if _probe_deadline and time.time() - _probe_t0 > _probe_deadline:
+                logger.warning(f"Deadline fase probe {_probe_deadline}s tercapai setelah {i} probe — memakai hasil yang ada.")
+                for _f in futures:
+                    _f.cancel()
+                break
             if progress_cb:
                 progress_cb(i + 1, len(probes))
             try:
