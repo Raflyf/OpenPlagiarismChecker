@@ -1,4 +1,6 @@
 # Laporan Analisis Validasi Tingkat Lanjut (Advanced Validation)
+> **Errata (audit 2026-12-14):** nama dokumen dianonimkan (Dokumen A–H). Kesimpulan templat pada versi lama dokumen ini bertentangan dengan tabelnya sendiri (holdout terburuk 14,00%) dan **jangan dikutip**; lihat `docs/AUDIT_FULL_2026-12-14.md` H-11. Generator laporan telah diperbaiki untuk menurunkan kesimpulan dari data.
+
 
 ## 1. Threshold Sensitivity Analysis
 Analisis sensitivitas mengevaluasi rentang base threshold (0.75 - 0.85) dan multiplier (0.010 - 0.030) pada **Dataset Core 2026** (8 dokumen).
@@ -31,14 +33,14 @@ LOOCV membuktikan model tidak overfitted. Setiap dokumen secara bergantian menja
 
 | Dokumen Uji (Holdout) | Parameter Latih Terbaik | Error Latih (MAE) | Error Uji (MAE) |
 |-----------------------|-------------------------|-------------------|-----------------|
-| Hesti_skripsi_final_before_turnitin | Base 0.81, Mult 0.020 | 3.29% | **2.00%** |
-| Rafly_FIrmansyah_Skripsi_Fix | Base 0.79, Mult 0.025 | 3.43% | **1.00%** |
-| SKRIPSI_ANDYAN_AGUNG_MAULANA | Base 0.79, Mult 0.025 | 2.86% | **5.00%** |
-| SKRIPSI_FIKRI_FIRDAUS_15220792 | Base 0.83, Mult 0.015 | 3.43% | **1.00%** |
-| Skripsi_Laila_Romadona_FIX_before_parafr | Base 0.77, Mult 0.030 | 3.14% | **4.00%** |
-| Skripsi_Melani_15220760 | Base 0.77, Mult 0.030 | 3.57% | **1.00%** |
-| new_Skripsi_Laila_Romadona_FIX_after_par | Base 0.79, Mult 0.025 | 1.57% | **14.00%** |
-| skripsi_1522078_dias_maulana | Base 0.82, Mult 0.015 | 3.29% | **3.00%** |
+| Dokumen_B | Base 0.81, Mult 0.020 | 3.29% | **2.00%** |
+| Dokumen_D | Base 0.79, Mult 0.025 | 3.43% | **1.00%** |
+| Dokumen_E | Base 0.79, Mult 0.025 | 2.86% | **5.00%** |
+| Dokumen_C | Base 0.83, Mult 0.015 | 3.43% | **1.00%** |
+| Dokumen_A_before | Base 0.77, Mult 0.030 | 3.14% | **4.00%** |
+| Dokumen_G | Base 0.77, Mult 0.030 | 3.57% | **1.00%** |
+| Dokumen_A_after | Base 0.79, Mult 0.025 | 1.57% | **14.00%** |
+| Dokumen_F | Base 0.82, Mult 0.015 | 3.29% | **3.00%** |
 
 ## 3. Kesimpulan Validasi
 1. **Sensitivitas Stabil:** Perubahan kecil pada *base threshold* tidak langsung menghancurkan MAE secara drastis, membuktikan rumus v4.5 berada di "lembah optimum" yang aman.

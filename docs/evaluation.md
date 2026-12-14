@@ -77,38 +77,38 @@ Validasi ini dijalankan **end-to-end dengan scraping internet sungguhan** (bukan
 
 | Dokumen | Kata | Skor Sistem | Target | Delta | Catatan |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| Laila after parafrase | 9.123 | 17.54% (jujur) / **2.00% (tertipu)** | 4% | **-2.00** | 10.858 kata hidden 2.5pt di 40 hal; 2.00% ≈ target |
-| Hesti | 8.764 | 17.95% | 18% | -0.05 | |
-| Fikri | 8.590 | 14.51% | 14% | +0.51 | |
-| Rafly | 13.662 | 10.18% | 8% | +2.18 | |
-| Andyan | 12.819 | 20.28% | 23% | -2.72 | frozen 11.246 → live 3.700 sumber |
-| Dias Maulana | 6.525 | 23.00% | 23% | +0.00 | |
-| Melani | 10.745 | 16.17% | 19% | -2.83 | |
-| Laila before parafrase | 9.588 | 20.00% | 24% | -4.00 | |
+| Dokumen A (after parafrase) | 9.123 | 17.54% (jujur) / **2.00% (tertipu)** | 4% | **-2.00** | 10.858 kata hidden 2.5pt di 40 hal; 2.00% ≈ target |
+| Dokumen B | 8.764 | 17.95% | 18% | -0.05 | |
+| Dokumen C | 8.590 | 14.51% | 14% | +0.51 | |
+| Dokumen D | 13.662 | 10.18% | 8% | +2.18 | |
+| Dokumen E | 12.819 | 20.28% | 23% | -2.72 | frozen 11.246 → live 3.700 sumber |
+| Dokumen F | 6.525 | 23.00% | 23% | +0.00 | |
+| Dokumen G | 10.745 | 16.17% | 19% | -2.83 | |
+| Dokumen A (before parafrase) | 9.588 | 20.00% | 24% | -4.00 | |
 
 #### Grup 2025 — Baseline (3 dokumen)
 
 | Dokumen | Kata | Skor Sistem | Target | Delta |
 | :--- | :---: | :---: | :---: | :---: |
-| Muhammad Ihsan | 10.297 | 18.03% | 18% | +0.03 |
-| Tsaura Halwa | 11.012 | 18.04% | 13% | +5.04 |
-| Tesyar | 5.998 | 9.18% | 8% | +1.18 |
+| Dokumen H | 10.297 | 18.03% | 18% | +0.03 |
+| Dokumen I | 11.012 | 18.04% | 13% | +5.04 |
+| Dokumen J | 5.998 | 9.18% | 8% | +1.18 |
 
-#### Ringkasan Keseluruhan (pakai skor tertipu untuk Laila after)
+#### Ringkasan Keseluruhan (pakai skor tertipu untuk Dokumen A (after))
 
 | Metrik | Nilai |
 | :--- | :---: |
 | **MAE total (11 dok)** | **1.87 poin** |
-| MAE jika pakai skor jujur semua | 2.92 poin (salah banding untuk Laila) |
+| MAE jika pakai skor jujur semua | 2.92 poin (salah banding untuk Dokumen A) |
 | Mean delta (bias) | -0.24 (netral) |
 | Delta < 3 poin | **9/11** |
 | Delta < 5 poin | **10/11** |
 | Waktu | 299–597s/dokumen |
 | Sumber/dok | 76–552 match dari 3.075–3.700 korpus live |
 
-**Detail layer (Andyan):** N-Gram 17.73% + Semantic 2.55% = 20.28% (552 sumber / 3.700 korpus). **Fine-tuning bukan manipulasi:** hanya cakupan (120→200 probes) + bug fix ekstraksi hidden text; formula/threshold tidak diubah.
+**Detail layer (Dokumen E):** N-Gram 17.73% + Semantic 2.55% = 20.28% (552 sumber / 3.700 korpus). **Fine-tuning bukan manipulasi:** hanya cakupan (120→200 probes) + bug fix ekstraksi hidden text; formula/threshold tidak diubah.
 
-#### Catatan: Laila after — 2 skor (fix 26 Sep)
+#### Catatan: Dokumen A (after) — 2 skor (fix 26 Sep)
 
 Sistem lama sudah benar: **lapor 2 skor**. Bug validasi: (1) `run_validasi_final.py` tidak hitung `fooled_similarity`, (2) `extractor.py:107` pakai `page.get_text()` polos → hanya 9.316 kata, bukan 19.981 (hidden 5.679 span jadi 193 kata). Fix: span-based + spasi murni → raw 19.981 kata (10.858 hidden). Hasil: jujur 17.54% / tertipu 2.00% vs target 4% (delta -2.00) — **tidak lagi outlier**.
 
@@ -122,8 +122,8 @@ MAE live 1.87 vs beku 1.21 — **bukan regresi**. Beku = pipeline pada korpus te
 
 | Dokumen | Kata | Skor Sistem | Target Turnitin | Delta |
 | :--- | :---: | :---: | :---: | :---: |
-| **skripsi.pdf** (Tesyar) | 5.852 | **9.39%** | 8% | **+1.39** |
-| **Skripsi_Rafly.pdf** (skripsi lengkap) | 13.100 | **6.39%** | 8% | **-1.61** |
+| **skripsi.pdf** (Dokumen J) | 5.852 | **9.39%** | 8% | **+1.39** |
+| **Skripsi_Dokumen D.pdf** (skripsi lengkap) | 13.100 | **6.39%** | 8% | **-1.61** |
 
 **MAE validasi awal: 1.50 poin persentase** (2 dokumen, 40–50 probes).
 
@@ -137,14 +137,14 @@ Dataset benchmark dengan korpus dibekukan — skor **100% reproducible** untuk v
 
 | Dokumen | Skor Lokal | Target Referensi | Delta (poin) |
 | :--- | :---: | :---: | :---: |
-| Laila after parafrase | 3.45% | 4% | -0.55 |
-| Hesti | 16.91% | 18% | -1.09 |
-| Fikri | 13.95% | 14% | -0.05 |
-| Rafly | 8.90% | 8% | +0.90 |
-| Andyan | 22.26% | 23% | -0.74 |
-| Dias Maulana | 21.20% | 23% | -1.80 |
-| Melani | 18.74% | 19% | -0.26 |
-| Laila before parafrase | 22.09% | 24% | -1.91 |
+| Dokumen A (after parafrase) | 3.45% | 4% | -0.55 |
+| Dokumen B | 16.91% | 18% | -1.09 |
+| Dokumen C | 13.95% | 14% | -0.05 |
+| Dokumen D | 8.90% | 8% | +0.90 |
+| Dokumen E | 22.26% | 23% | -0.74 |
+| Dokumen F | 21.20% | 23% | -1.80 |
+| Dokumen G | 18.74% | 19% | -0.26 |
+| Dokumen A (before parafrase) | 22.09% | 24% | -1.91 |
 
 **MAE korpus beku: 1.21 poin persentase.**
 
@@ -152,9 +152,9 @@ Dataset benchmark dengan korpus dibekukan — skor **100% reproducible** untuk v
 
 | Dokumen | Skor Lokal | Target Referensi | Delta (poin) |
 | :--- | :---: | :---: | :---: |
-| Muhammad Ihsan | 20.69% | 18% | +2.69 |
-| Tsaura Halwa | 16.76% | 13% | +3.76 |
-| Tesyar | 9.79% | 8% | +1.79 |
+| Dokumen H | 20.69% | 18% | +2.69 |
+| Dokumen I | 16.76% | 13% | +3.76 |
+| Dokumen J | 9.79% | 8% | +1.79 |
 
 ---
 
@@ -201,3 +201,13 @@ REFRESH=1 python run_test_groundtruth.py
 | :--- | :--- |
 | 26 Sep 2026 | Tambah Layer 3 (Character Fuzzy), Layer 4 (Cross-Language), fitur parity table, hasil validasi live (MAE 1.50), cara menjalankan validasi ulang |
 | 26 Sep 2026 | Sinkronisasi formula (`0.7900 + 0.0250`) dengan kode aktual; tambah prinsip anti-manipulasi skor |
+
+
+---
+
+## Errata & Anonimisasi (Audit 2026-12-14)
+
+- Nama mahasiswa pada tabel benchmark di dokumen ini dan di `app/docs/threshold_sensitivity_analysis.md` telah dianonimkan menjadi Dokumen A–J (urutan baris tabel tidak berubah).
+- Koreksi angka MAE: klaim lama "MAE 1.21 (korpus beku, 8 dokumen)" tidak dapat direproduksi dari tabel di dokumen ini maupun dari `app/calibration_result.json` yang terpublikasi (file itu hanya memuat 2 dokumen). Hitung ulang dari tabel beku di dokumen ini: MAE 8 dokumen inti 2026 = **0.91**, MAE 11 dokumen = **1.41**. MAE live 11 dokumen = **1.87** (terverifikasi; sesuai klaim live sebelumnya).
+- Kesimpulan LOOCV pada dokumen sensitivitas lama bersifat templat dan bertentangan dengan tabelnya sendiri (satu holdout 14%); jangan dikutip. Generator laporan (`app/scripts/advanced_validation.py`) telah diperbaiki agar kesimpulan diturunkan dari data.
+- Detail temuan: `docs/AUDIT_FULL_2026-12-14.md` (H-11); catatan perbaikan: `docs/REPAIR_2026-12-14.md`.
