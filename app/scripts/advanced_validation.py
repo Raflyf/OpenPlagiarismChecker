@@ -19,12 +19,16 @@ class CachedModel:
         if isinstance(sentences, str):
             return self.real_model.encode(sentences, **kwargs)
         
-        # Create cache key using hash of all sentences
-        key = hash(tuple(sentences))
+        # Kunci cache wajib menyertakan kwargs (convert_to_tensor/batch_size/
+        # device): kunci lama hanya tuple kalimat sehingga tensor hasil
+        # model/device lain bisa tersaji untuk panggilan yang berbeda.
+        key = hash((tuple(sentences), tuple(sorted((k, repr(v)) for k, v in kwargs.items()))))
         if key in _encode_cache:
             return _encode_cache[key]
-            
+
         res = self.real_model.encode(sentences, **kwargs)
+        if len(_encode_cache) > 2000:
+            _encode_cache.clear()
         _encode_cache[key] = res
         return res
         
@@ -54,7 +58,7 @@ def get_2026_dataset():
     """Mengambil 8 dokumen Lulusan 2026 (mengabaikan 3 dokumen 2025)."""
     exclude_2025 = ["muhammad ihsan", "tsaural", "tsaurahalwa", "tesyar"]
     docs = []
-    for path in sorted(glob.glob(os.path.join(BASE, "*"))):
+    for path in sorted(glob.glob(os.path.join(BASE, "**", "*"), recursive=True)):
         if not path.lower().endswith((".pdf", ".docx", ".txt")):
             continue
         fname = os.path.basename(path)
@@ -86,28 +90,38 @@ def get_2026_dataset():
                 
         if not corpus:
             print(f"Peringatan: {fname} tidak memiliki frozen corpus. Run groundtruth script dulu.")
-            
+
+        # Fingerprint isi (teks dokumen + korpus) — kunci cache MAE lama hanya
+        # slug+parameter sehingga perubahan korpus/teks memakai skor basi.
+        _fp = hashlib.sha256(
+            (doc_hash + "|" + "|".join(sorted(corpus.keys()))
+             + f"|{sum(len(t) for t in corpus.values())}").encode("utf-8")
+        ).hexdigest()[:16]
+
         docs.append({
             'name': slug,
             'target': target,
             'text': doc_text,
-            'corpus': corpus
+            'corpus': corpus,
+            'text_hash': doc_hash,
+            'fp': _fp,
         })
     return docs
 
 import json
 import os
 
-CACHE_FILE = "sim_cache.json"
+CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sim_cache.json")
 
-if os.path.exists(CACHE_FILE):
+try:
     with open(CACHE_FILE, "r") as f:
         _sim_cache = json.load(f)
-else:
+except Exception:
     _sim_cache = {}
 
 def evaluate_mae(docs, base, multiplier):
-    """Menghitung MAE untuk kombinasi parameter."""
+    """Menghitung MAE untuk kombinasi parameter (konstanta modul dipulihkan)."""
+    _orig = (shingling.SEMANTIC_THRESH_BASE, shingling.SEMANTIC_THRESH_MULTIPLIER)
     shingling.SEMANTIC_THRESH_BASE = base
     shingling.SEMANTIC_THRESH_MULTIPLIER = multiplier
     
@@ -115,7 +129,7 @@ def evaluate_mae(docs, base, multiplier):
     for i, doc in enumerate(docs):
         if not doc['corpus']: continue
         
-        cache_key = f"{doc['name']}_{base:.4f}_{multiplier:.4f}"
+        cache_key = f"{doc['name']}_{doc.get('text_hash', '?')}_{doc.get('fp', '?')}_{base:.4f}_{multiplier:.4f}"
         if cache_key in _sim_cache:
             total_sim = _sim_cache[cache_key]
         else:
@@ -131,7 +145,9 @@ def evaluate_mae(docs, base, multiplier):
             
         errors.append(abs(round(total_sim) - doc['target']))
         
-    return sum(errors) / len(errors) if errors else 999.0
+    result = sum(errors) / len(errors) if errors else 999.0
+    shingling.SEMANTIC_THRESH_BASE, shingling.SEMANTIC_THRESH_MULTIPLIER = _orig
+    return result
 
 def sensitivity_analysis(docs):
     print("Mulai Threshold Sensitivity Analysis...", flush=True)
@@ -185,7 +201,7 @@ def loocv(docs):
         })
         print(f"Holdout: {holdout['name']}, Best params: {best_params}, Test Error: {holdout_mae}", flush=True)
         
-    avg_loocv_mae = sum(loocv_errors) / len(loocv_errors)
+    avg_loocv_mae = (sum(loocv_errors) / len(loocv_errors)) if loocv_errors else 999.0
     return avg_loocv_mae, loocv_details
 
 def main():
@@ -202,8 +218,8 @@ def main():
     # LOOCV
     avg_loocv_mae, loocv_details = loocv(docs)
     
-    # Default evaluate (v4.5 parameters)
-    default_mae = evaluate_mae(docs, 0.8000, 0.0200)
+    # Default evaluate (parameter engine saat ini, dibaca hidup dari modul)
+    default_mae = evaluate_mae(docs, shingling.SEMANTIC_THRESH_BASE, shingling.SEMANTIC_THRESH_MULTIPLIER)
     
     # Generate Markdown Report
     report = f"""# Laporan Analisis Validasi Tingkat Lanjut (Advanced Validation)
@@ -211,7 +227,7 @@ def main():
 ## 1. Threshold Sensitivity Analysis
 Analisis sensitivitas mengevaluasi rentang base threshold (0.75 - 0.85) dan multiplier (0.010 - 0.030) pada **Dataset Core 2026** (8 dokumen).
 
-- **Parameter Eksisting (v4.5):** Base 0.80, Multiplier 0.020
+- **Parameter Eksisting (engine saat ini):** Base {shingling.SEMANTIC_THRESH_BASE}, Multiplier {shingling.SEMANTIC_THRESH_MULTIPLIER}
 - **MAE Parameter Eksisting:** {default_mae:.2f}%
 - **Parameter Terbaik Empiris:** Base {best_params[0]}, Multiplier {best_params[1]} (MAE: {min([r[2] for r in results]):.2f}%)
 
@@ -236,7 +252,7 @@ LOOCV membuktikan model tidak overfitted. Setiap dokumen secara bergantian menja
 
 **Rata-rata MAE LOOCV (Test Error): {avg_loocv_mae:.2f}%**
 
-*Jika MAE LOOCV sangat mendekati MAE In-Sample (1.21%), artinya rumus autothreshold terbukti kebal dari overfitting (robust).*
+*Bandingkan MAE LOOCV dengan MAE in-sample parameter engine ({default_mae:.2f}%) dan dengan holdout terburuk pada tabel — kedekatan rata-rata saja bukan bukti "kebal overfitting".*
 
 | Dokumen Uji (Holdout) | Parameter Latih Terbaik | Error Latih (MAE) | Error Uji (MAE) |
 |-----------------------|-------------------------|-------------------|-----------------|
@@ -246,10 +262,11 @@ LOOCV membuktikan model tidak overfitted. Setiap dokumen secara bergantian menja
         p = detail['best_train_params']
         report += f"| {detail['doc']} | Base {p[0]:.2f}, Mult {p[1]:.3f} | {detail['train_mae']:.2f}% | **{detail['test_error']:.2f}%** |\n"
         
-    report += """
+    _worst_holdout = max((d['test_error'] for d in loocv_details), default=999.0)
+    report += f"""
 ## 3. Kesimpulan Validasi
-1. **Sensitivitas Stabil:** Perubahan kecil pada *base threshold* tidak langsung menghancurkan MAE secara drastis, membuktikan rumus v4.5 berada di "lembah optimum" yang aman.
-2. **Bebas Overfitting:** MAE LOOCV yang mendekati nilai MAE *in-sample* menunjukkan parameter v4.5 tidak sekadar di-overfit untuk menghafal 8 dokumen ini. Formula Square-Root memang secara alamiah memodelkan degradasi densitas N-Gram secara general.
+1. **Sensitivitas:** sel terbaik grid adalah Base {best_params[0]} x Multiplier {best_params[1]} (MAE {min([r[2] for r in results]):.2f}%). Bandingkan dengan MAE parameter engine saat ini di §1 sebelum menyimpulkan stabilitas atau lembah optimum.
+2. **Generalisasi (LOOCV):** rata-rata {avg_loocv_mae:.2f}%, tetapi holdout terburuk { _worst_holdout:.2f}%. Gunakan holdout terburuk sebagai batas kehati-hatian klaim generalisasi — rata-rata saja menyembunyikan dokumen yang gagal digeneralisasi.
 """
     
     out_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "threshold_sensitivity_analysis.md")

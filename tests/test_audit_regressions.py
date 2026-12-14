@@ -256,6 +256,29 @@ def test_circuit_breaker_threshold():
     assert APICircuitBreaker.is_available("t1")
 
 
+# --- M-13: single-pass extraction keeps hidden text out of visible, in raw ---
+
+def test_extractor_hidden_font_split(tmp_path):
+    fitz = pytest.importorskip("fitz")
+    from engine.extractor import extract_text_auto
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Teks terlihat utama dokumen penelitian ini.", fontsize=11)
+    page.insert_text((72, 120), "KataAjaibTersembunyi harus hanya di raw.", fontsize=2.5)
+    pdf_path = str(tmp_path / "uji.pdf")
+    doc.save(pdf_path)
+    doc.close()
+
+    clean, _warns, raw, hidden_spans = extract_text_auto(
+        pdf_path, exclude_quotes=True, exclude_biblio=True, return_hidden=True
+    )
+    assert "Teks terlihat utama" in clean
+    assert "KataAjaibTersembunyi" not in clean
+    assert "KataAjaibTersembunyi" in raw
+    assert hidden_spans, "small-font span should be reported as hidden"
+
+
 # --- M-14: whole-bank load is refused ---
 
 def test_load_corpus_bank_requires_targets():

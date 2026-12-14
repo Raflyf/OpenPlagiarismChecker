@@ -1523,7 +1523,7 @@ def scrape_url(url):
             import re
             
             # Deteksi jika file adalah PDF langsung
-            if 'application/pdf' in res.headers.get('Content-Type', '').lower() or url.lower().endswith('.pdf'):
+            if 'application/pdf' in res.headers.get('Content-Type', '').lower() or urllib.parse.urlparse(url).path.lower().endswith('.pdf'):
                 import fitz
                 doc = fitz.open(stream=content, filetype="pdf")
                 text = ""
@@ -1561,9 +1561,17 @@ def scrape_url(url):
                         try:
                             pdf_res = _safe_get_following_redirects(pdf_url, 12, headers)
                             if pdf_res is not None and pdf_res.status_code == 200:
-                                total_bytes += len(pdf_res.content)
-                                if 'application/pdf' in pdf_res.headers.get('Content-Type', '').lower() or pdf_res.content.startswith(b'%PDF'):
-                                    pdf_doc = fitz.open(stream=pdf_res.content, filetype="pdf")
+                                # Cap 20MB seperti jalur utama (sebelumnya
+                                # .content memuat seluruh body tanpa batas).
+                                _pdf_bytes = b""
+                                for _chunk in pdf_res.iter_content(chunk_size=8192):
+                                    if _chunk:
+                                        _pdf_bytes += _chunk
+                                    if len(_pdf_bytes) > 20 * 1024 * 1024:
+                                        break
+                                total_bytes += len(_pdf_bytes)
+                                if 'application/pdf' in pdf_res.headers.get('Content-Type', '').lower() or _pdf_bytes.startswith(b'%PDF'):
+                                    pdf_doc = fitz.open(stream=_pdf_bytes, filetype="pdf")
                                     try:
                                         for page_num, page in enumerate(pdf_doc):
                                             if page_num >= 30: break

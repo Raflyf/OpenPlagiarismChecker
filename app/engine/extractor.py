@@ -55,18 +55,27 @@ def _extract_visible_text(doc):
     "Tokenizing") -> membuangnya = false positive + mengubah denominator dokumen bersih.
     Font mungil (< 4pt) adalah sinyal anti-cheat yang andal dan tak muncul di dokumen normal.
 
-    Bila TIDAK ada span yang dibuang, caller memakai get_text() polos (verbatim) agar
-    hasil bit-identik dengan sebelumnya -> skor dokumen bersih dijamin tidak berubah."""
+    Mengembalikan (visible_text, raw_text, hidden_word_count, any_dropped, hidden_spans)
+    dari SATU lintasan span: visible membuang font <4pt, raw memuat semua span
+    (untuk skor kedua "fooled")."""
     visible_parts = []
+    raw_page_texts = []
     hidden_word_count = 0
     any_dropped = False
     hidden_spans = []
     for page_index, page in enumerate(doc):
         pd = page.get_text("dict")
+        raw_parts = []
         for block in pd.get("blocks", []):
             for line in block.get("lines", []):
                 for span in line.get("spans", []):
                     span_text = span.get("text", "")
+                    # Raw memuat SEMUA span (termasuk hidden) — konstruksi
+                    # per-span + spasi dipertahankan persis dari loop lama
+                    # agar output bit-identik dengan jalur dua-lintasan.
+                    if span_text:
+                        raw_parts.append(span_text)
+                        raw_parts.append(" ")
                     if not span_text.strip():
                         continue
                     if span.get("size", 12.0) < MIN_VISIBLE_FONT_SIZE:
@@ -79,7 +88,9 @@ def _extract_visible_text(doc):
                     visible_parts.append(span_text)
                 visible_parts.append(" ")
             visible_parts.append(" ")
-    return "".join(visible_parts), hidden_word_count, any_dropped, hidden_spans
+            raw_parts.append(" ")
+        raw_page_texts.append("".join(raw_parts) + " ")
+    return "".join(visible_parts), "".join(raw_page_texts), hidden_word_count, any_dropped, hidden_spans
 
 def extract_text_from_pdf(filepath: str, exclude_quotes: bool = True, exclude_biblio: bool = True, return_hidden: bool = False, fast_mode: bool = False, exclude_abstract: bool = True):
     """Extract text from PDF with robust error handling"""
@@ -91,17 +102,19 @@ def extract_text_from_pdf(filepath: str, exclude_quotes: bool = True, exclude_bi
     manipulation_warnings = []
     try:
         doc = fitz.open(filepath)
-        # Deteksi teks font-mungil (anti-cheat). HANYA bila ada yang dibuang kita
-        # pakai teks hasil span; jika tidak, pakai get_text() polos (verbatim) agar
-        # dokumen bersih bit-identik -> skor tidak berubah. Robust: gagal -> get_text().
+        # Deteksi teks font-mungil (anti-cheat): visible & raw dibangun dari
+        # satu lintasan span yang sama oleh _extract_visible_text. Loop raw
+        # terpisah di bawah hanya dipakai sebagai fallback (fast_mode/error).
+        raw_text = None
         try:
             if fast_mode:
                 vis_text, hidden_word_count, any_dropped, hidden_spans = "", 0, False, []
             else:
-                vis_text, hidden_word_count, any_dropped, hidden_spans = _extract_visible_text(doc)
+                vis_text, raw_text, hidden_word_count, any_dropped, hidden_spans = _extract_visible_text(doc)
         except Exception as vis_e:
             logger.warning("Failed to extract visible text, falling back to raw text: %s", vis_e)
             vis_text, hidden_word_count, any_dropped, hidden_spans = "", 0, False, []
+            raw_text = None
         # Teks mentah (SEMUA span, termasuk hidden) untuk skor "fooled".
         # [PERBAIKAN 26 Sep — temuan validasi Laila] Versi lama memakai
         # `page.get_text()` polos yang TIDAK menangkap seluruh teks tersembunyi:
@@ -110,24 +123,23 @@ def extract_text_from_pdf(filepath: str, exclude_quotes: bool = True, exclude_bi
         # Akibatnya skor "fooled" salah — denominatornya tidak menggelembung penuh
         # sehingga tidak mencerminkan skor mesin yang tertipu (target Turnitin).
         # Sekarang raw_text dibangun dari SEMUA span agar akurat.
-        raw_text = ""
-        for page in doc:
-            page_dict = page.get_text("dict")
-            page_parts = []
-            for block in page_dict.get("blocks", []):
-                for line in block.get("lines", []):
-                    for span in line.get("spans", []):
-                        st = span.get("text", "")
-                        if st:
-                            # PENTING: pisahkan setiap span dengan SPASI, bukan newline.
-                            # Kata-kata hidden (font 2.5pt) sering menempel tanpa spasi;
-                            # newline membuat split() menggabungkan puluhan kata menjadi
-                            # satu token -> hitungan kata hidden kolaps (temuan validasi:
-                            # 19.981 kata terdeteksi per-span vs 9.316 saat pakai newline).
-                            page_parts.append(st)
-                            page_parts.append(" ")
-                page_parts.append(" ")
-            raw_text += "".join(page_parts) + " "
+        if raw_text is None:
+            # Fallback (fast_mode/gagal): teks mentah dari SEMUA span, per-span
+            # dipisah SPASI (bukan newline) agar kata hidden tidak menempel
+            # menjadi satu token raksasa (temuan validasi Laila).
+            raw_text = ""
+            for page in doc:
+                page_dict = page.get_text("dict")
+                page_parts = []
+                for block in page_dict.get("blocks", []):
+                    for line in block.get("lines", []):
+                        for span in line.get("spans", []):
+                            st = span.get("text", "")
+                            if st:
+                                page_parts.append(st)
+                                page_parts.append(" ")
+                    page_parts.append(" ")
+                raw_text += "".join(page_parts) + " "
 
         if any_dropped and vis_text.strip():
             text = vis_text
@@ -161,11 +173,17 @@ def extract_text_from_pdf(filepath: str, exclude_quotes: bool = True, exclude_bi
                     manipulation_warnings.append(ocr_status_message())
 
         if not text.strip():
-            raise Exception(
+            # Sertakan peringatan yang sudah terkumpul (mis. status OCR) —
+            # sebelumnya terbuang dan pengguna hanya melihat pesan generik.
+            _detail = " ".join(m for m in manipulation_warnings if m)
+            _msg = (
                 "PDF tidak mengandung teks yang bisa dibaca. "
                 "Dokumen kemungkinan hasil scan dan OCR tidak tersedia/gagal. "
                 "Pasang Tesseract OCR untuk mendukung PDF scan."
             )
+            if _detail:
+                _msg += f" Detail: {_detail}"
+            raise Exception(_msg)
 
     except Exception as e:
         raise Exception(f"Failed to extract PDF: {str(e)}")
@@ -198,6 +216,12 @@ def _extract_visible_docx(doc):
     """
     Ekstrak teks dari DOCX, BUANG bagian (run) yang memiliki font mungil (< 4pt),
     berwarna putih, atau diatur tersembunyi (hidden).
+
+    Catatan asimetri yang SENGAJA dipertahankan (audit CQ-10): jalur PDF
+    mempertahankan teks putih (label sah di atas diagram/gambar), sedangkan
+    DOCX membuang run putih karena pada DOCX run putih nyaris selalu padding
+    manipulasi. Konsekuensinya skor manipulasi yang sama tidak persis
+    sebanding lintas format — didokumentasikan, bukan disamakan diam-diam.
     """
     visible_parts = []
     raw_parts = []

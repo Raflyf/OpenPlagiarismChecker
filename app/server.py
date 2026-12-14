@@ -70,8 +70,22 @@ _metric_total_docs = 0
 _metric_total_errors = 0
 _metric_processing_time = 0.0
 
+@app.route('/health')
+def health():
+    with RESULTS_DB_LOCK:
+        in_progress = sum(1 for v in results_db.values() if v.get('status') == 'processing')
+    return jsonify({
+        'status': 'ok',
+        'supabase_configured': bool(os.environ.get('SUPABASE_URL') and os.environ.get('SUPABASE_KEY')),
+        'jobs_in_progress': in_progress,
+    })
+
+
 @app.route('/metrics')
 def metrics():
+    _metrics_token = os.environ.get('METRICS_TOKEN', '')
+    if _metrics_token and request.headers.get('X-Metrics-Token') != _metrics_token:
+        return jsonify({'error': 'Unauthorized'}), 401
     # Phase 4 #4: Tambahkan monitoring dan observability stack
     # [FITUR TURNITIN 26 Sep] Statistik repositori paper internal ikut diekspos
     # agar operator bisa memantau pertumbuhan indeks (seperti dashboard Turnitin).
@@ -380,12 +394,17 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
         # calculate_similarity cuma n-gram matching di memori -> tambah 1-2 detik saja.
         fooled_similarity = None
         if raw_text and raw_text.strip() != doc_text.strip():
-            logger.info(f"Menghitung skor kedua (jika hidden text lolos)...")
-            _, fooled_sim, _ = calculate_similarity(
-                raw_text, corpus, exclude_small, use_semantic=use_semantic,
-                semantic_threshold="auto", semantic_max_sources=10)
-            fooled_similarity = round(fooled_sim)
-            logger.info(f"Skor tertipu (hidden text lolos): {fooled_similarity}%")
+            # Skor kedua adalah informasi tambahan — kegagalannya (mis. CUDA
+            # error) tidak boleh membuang hasil utama yang sudah dihitung.
+            try:
+                logger.info(f"Menghitung skor kedua (jika hidden text lolos)...")
+                _, fooled_sim, _ = calculate_similarity(
+                    raw_text, corpus, exclude_small, use_semantic=use_semantic,
+                    semantic_threshold="auto", semantic_max_sources=10)
+                fooled_similarity = round(fooled_sim)
+                logger.info(f"Skor tertipu (hidden text lolos): {fooled_similarity}%")
+            except Exception as fooled_e:
+                logger.warning(f"Skor kedua gagal dihitung (hasil utama tetap disimpan): {fooled_e}")
 
         # [FITUR 26 Sep] Matched text snippets: pasangan teks dokumen vs sumber
         # agar pengguna bisa verifikasi sendiri (seperti tampilan side-by-side Turnitin).
@@ -426,7 +445,13 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
         set_progress(95, "Membangun Laporan PDF...")
         logger.info(f"Membangun PDF Report...")
         report_pdf_path = os.path.join(app.config['REPORT_FOLDER'], f"{file_id}_report.pdf")
-        generate_report_pdf(filepath, report_pdf_path, data)
+        try:
+            generate_report_pdf(filepath, report_pdf_path, data)
+        except Exception as pdf_e:
+            # PDF adalah artefak unduhan; kegagalannya tidak boleh membuang
+            # hasil skor yang sudah selesai (data tetap tersimpan di bawah).
+            logger.warning(f"Gagal membuat PDF laporan (data hasil tetap disimpan): {pdf_e}")
+            data['pdf_error'] = str(pdf_e)[:200]
         
         # [AUDIT FIX 26 Sep] Metrics benar-benar di-increment (sebelumnya selalu 0 —
         # /metrics melaporkan data palsu). Waktu proses dihitung dari start_time_process.

@@ -44,8 +44,11 @@ print("VALIDASI FINAL — LIVE SCRAPING + CUDA GPU", flush=True)
 print("=" * 72, flush=True)
 
 # --- Konfirmasi GPU ---
-import torch
-cuda_ok = torch.cuda.is_available()
+try:
+    import torch
+except ImportError:
+    torch = None
+cuda_ok = bool(torch is not None and torch.cuda.is_available())
 print(f"CUDA available : {cuda_ok}", flush=True)
 if cuda_ok:
     print(f"GPU device     : {torch.cuda.get_device_name(0)}", flush=True)
@@ -80,6 +83,15 @@ if os.path.exists(OUT):
     except Exception:
         results = {}
 
+def _save_results():
+    # Tulis atomik (tmp + replace): crash di tengah tulis tidak lagi
+    # merusak file resume yang sudah ada.
+    tmp = OUT + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(results, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, OUT)
+
+
 # --- Proses ---
 for doc in docs:
     key = f"{doc['group']}/{doc['name']}"
@@ -112,7 +124,7 @@ for doc in docs:
             print(f"  [SKIP] teks terlalu pendek ({n_words} kata)", flush=True)
             results[key] = {"group": doc["group"], "name": doc["name"], "target": doc["target"],
                             "score": None, "note": f"teks pendek ({n_words} kata)"}
-            json.dump(results, open(OUT, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+            _save_results()
             continue
 
         # 2. LIVE scraping (tanpa korpus beku)
@@ -145,7 +157,8 @@ for doc in docs:
 
         elapsed = int(time.time() - t0)
         delta = (total - doc["target"]) if doc["target"] is not None else None
-        print(f"  SKOR      : {total:.2f}%  | target {doc['target']}% | delta {delta:+.2f} | {elapsed}s", flush=True)
+        delta_str = f"{delta:+.2f}" if delta is not None else "n/a"
+        print(f"  SKOR      : {total:.2f}%  | target {doc['target']}% | delta {delta_str} | {elapsed}s", flush=True)
 
         results[key] = {
             "group": doc["group"], "name": doc["name"], "target": doc["target"],
@@ -164,7 +177,7 @@ for doc in docs:
         results[key] = {"group": doc["group"], "name": doc["name"], "target": doc["target"],
                         "score": None, "note": f"error: {str(e)[:150]}"}
 
-    json.dump(results, open(OUT, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    _save_results()
     print(f"  (tersimpan)", flush=True)
 
 # --- Ringkasan ---
@@ -182,8 +195,10 @@ for grp in ["2026", "2025"]:
             extra = ""
             if r.get("fooled_similarity") is not None:
                 extra = f"  [skor-tertipu: {r['fooled_similarity']}% — {r.get('hidden_word_count',0)} kata hidden]"
-            print(f"  {r['name']:28} {r['score']:6.2f}%  target {r['target']}%  delta {r['delta']:+.2f}{extra}", flush=True)
-            all_pairs.append((r["score"], r["target"]))
+            _delta_s = f"{r['delta']:+.2f}" if r.get('delta') is not None else "n/a"
+            print(f"  {r['name']:28} {r['score']:6.2f}%  target {r['target']}%  delta {_delta_s}{extra}", flush=True)
+            if r.get("target") is not None:
+                all_pairs.append((r["score"], r["target"]))
         else:
             print(f"  {r['name']:28} SKIP — {r.get('note', '?')[:50]}", flush=True)
 
