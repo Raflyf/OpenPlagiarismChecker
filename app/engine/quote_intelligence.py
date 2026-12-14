@@ -82,8 +82,8 @@ def split_quotes_by_citation(text: str) -> dict:
         return result
 
     patterns = [
-        re.compile(r'"([^"]{10,500})"'),          # straight quotes
-        re.compile(r"“([^”]{10,500})”"),          # smart quotes
+        re.compile(r'"([^"]{10,2000})"'),          # straight quotes
+        re.compile(r"“([^”]{10,2000})”"),          # smart quotes
     ]
     for pat in patterns:
         for m in pat.finditer(text):
@@ -95,6 +95,13 @@ def split_quotes_by_citation(text: str) -> dict:
             # milik kutipan BERIKUTNYA ikut terbaca (false positive: kutipan tanpa
             # sitasi dianggap bersitasi lalu dikecualikan dari skor).
             before = text[max(0, m.start() - 70):m.start()]
+            # Sitasi pada kalimat SEBELUM kutipan bukan atribusi kutipan ini:
+            # potong konteks "before" pada batas kalimat terakhir di jendela
+            # (sebelumnya sitasi kalimat sebelumnya ikut terbaca -> kutipan
+            # tanpa sitasi terklasifikasi cited lalu dikecualikan dari skor).
+            _bounds = [mm.end() for mm in re.finditer(r"[.!?][\"”)]?\s", before)]
+            if _bounds:
+                before = before[_bounds[-1]:]
             after_full = text[m.end():min(len(text), m.end() + 70)]
             # Ambil hanya sampai akhir kalimat yang sama (titik pertama menandakan
             # sitasi setelahnya milik kalimat/kutipan lain).
@@ -152,8 +159,12 @@ def is_self_match(source_url: str, current_filename: str, current_hash: str) -> 
     if src_hash and current_hash and src_hash == current_hash[:8]:
         return True
 
-    # Identitas nama sama = dokumen yang sama dengan versi berbeda
-    if normalize_filename_for_identity(src_filename) == normalize_filename_for_identity(current_filename):
+    # Identitas nama sama = dokumen yang sama dengan versi berbeda.
+    # WAJIB non-kosong: nama murni numerik/simbol ternormalisasi menjadi ""
+    # dan "" == "" akan menyamakan dokumen berbeda apa pun.
+    src_identity = normalize_filename_for_identity(src_filename)
+    cur_identity = normalize_filename_for_identity(current_filename)
+    if src_identity and cur_identity and src_identity == cur_identity:
         return True
 
     return False

@@ -17,8 +17,8 @@ RE_SPACES = re.compile(r'\s+')
 RE_HEADING_BAB1_LONG = re.compile(r'(?:BAB|CHAPTER)\s+(?:I|1)[\s:.\n]*(?:PENDAHULUAN|INTRODUCTION)\b')
 RE_HEADING_BAB1_SHORT = re.compile(r'BAB\s+(?:I|1)\b')
 RE_TOC_ENTRY_END = re.compile(r'[\s\.]*\d{1,3}\s*$')
-RE_STRAIGHT_QUOTES = re.compile(r'"[^"]{1,500}"')
-RE_SMART_QUOTES = re.compile(r'“[^”]{1,500}”')
+RE_STRAIGHT_QUOTES = re.compile(r'"[^"]{1,2000}"')
+RE_SMART_QUOTES = re.compile(r'“[^”]{1,2000}”')
 RE_NEWLINES = re.compile(r'\n+')
 RE_SENTENCE_SPLIT = re.compile(r'(?<=[.!?;])\s+')
 
@@ -322,7 +322,31 @@ def extract_text_from_txt(txt_path):
     except Exception as e:
         raise Exception(f"Failed to extract TXT: {str(e)}")
 
+RE_BIBLIO_HEADING = re.compile(
+    r"(?im)^[ \t]*(?:\d{1,2}\.\s*)?(?:DAFTAR PUSTAKA|DAFTAR REFERENSI|REFERENCES|BIBLIOGRAPHY)\s*:?[ \t]*$"
+)
+
+
+def _bibliography_cut(text):
+    """Indeks heading bibliografi baris-utuh terakhir (>50% dokumen), atau -1.
+
+    Dihitung pada teks RAW (sebelum whitespace di-collapse) agar penyebutan
+    frasa bibliografi di tengah kalimat body tidak memotong ekor dokumen —
+    perilaku lama memakai rfind bebas yang melakukan itu.
+    """
+    last = None
+    for m in RE_BIBLIO_HEADING.finditer(text):
+        last = m
+    if last is not None and last.start() > len(text) * 0.5:
+        return last.start()
+    return -1
+
+
 def clean_text(text, exclude_quotes=True, exclude_biblio=True, exclude_abstract=True):
+    if exclude_biblio:
+        _cut = _bibliography_cut(text)
+        if _cut != -1:
+            text = text[:_cut]
     text = RE_SPACES.sub(' ', text).strip()
 
     # [1] Exclude Front Matter (Cover, Pengesahan, Daftar Isi) - Standar Industri
@@ -374,11 +398,9 @@ def clean_text(text, exclude_quotes=True, exclude_biblio=True, exclude_abstract=
                 text = text[:start_abs] + text[end_abs:]
 
 
-    # [2] Exclude Bibliography
-    if exclude_biblio:
-        last_idx = max(text.upper().rfind('DAFTAR PUSTAKA'), text.upper().rfind('REFERENCES'))
-        if last_idx > len(text) * 0.5:
-            text = text[:last_idx]
+    # [2] Exclude Bibliography — dilakukan di awal pada teks raw via
+    # _bibliography_cut (heading baris-utuh); blok lama berbasis rfind bebas
+    # dihapus karena memotong ekor dokumen saat frasa disebut di body.
 
     # [3] Exclude Quotes — QUOTE INTELLIGENCE (diperbarui 26 Sep)
     # Versi lama menghapus SEMUA kutipan tanpa pandang bulu -> kutipan TANPA

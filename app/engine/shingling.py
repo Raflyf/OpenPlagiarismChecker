@@ -256,7 +256,7 @@ class SimilarityCalculator:
             
         is_matched_global = [False] * len(self.doc_words)
         for i in range(len(self.doc_words) - NGRAM_SIZE + 1):
-            ngram = " ".join(self.clean_doc_words[i:i+NGRAM_SIZE])
+            ngram = doc_ngram_strs[i]
             if ngram in global_overlap_ngrams:
                 for j in range(i, i+NGRAM_SIZE):
                     is_matched_global[j] = True
@@ -272,33 +272,43 @@ class SimilarityCalculator:
                 if len(current_phrase) >= NGRAM_SIZE:
                     phrase_text = " ".join(current_phrase)
                     p_ngrams = set(get_ngrams(phrase_text, n=NGRAM_SIZE))
-                    best_source_id = 1
+                    # Default 0 = tak teratribusi (bukan 1: frasa tanpa sumber
+                    # ter-overlap sebelumnya diam-diam diatribusikan ke sumber #1).
+                    # Remap final ke indeks display_sources dilakukan di akhir
+                    # calculate() berdasarkan matched_source.
+                    best_source_id = 0
                     best_overlap = 0
+                    best_url = None
                     for idx, source in enumerate(top_sources):
                         olap = len(p_ngrams.intersection(source['overlap_ngrams']))
                         if olap > best_overlap:
                             best_overlap = olap
                             best_source_id = idx + 1
-                            
+                            best_url = source.get('url')
+
                     plagiarized_sentences_data.append({
                         'text': phrase_text,
-                        'source_id': best_source_id
+                        'source_id': best_source_id,
+                        'matched_source': best_url,
                     })
                 current_phrase = []
                 
         if len(current_phrase) >= NGRAM_SIZE:
             phrase_text = " ".join(current_phrase)
             p_ngrams = set(get_ngrams(phrase_text, n=NGRAM_SIZE))
-            best_source_id = 1
+            best_source_id = 0
             best_overlap = 0
+            best_url = None
             for idx, source in enumerate(top_sources):
                 olap = len(p_ngrams.intersection(source.get('overlap_ngrams', set())))
                 if olap > best_overlap:
                     best_overlap = olap
                     best_source_id = idx + 1
+                    best_url = source.get('url')
             plagiarized_sentences_data.append({
                 'text': phrase_text,
-                'source_id': best_source_id
+                'source_id': best_source_id,
+                'matched_source': best_url,
             })
 
         for s in sorted_sources:
@@ -314,7 +324,10 @@ class SimilarityCalculator:
         semantic_plagiarized_words = 0
         if self.use_semantic and self.corpus:
             if self.semantic_threshold == "auto":
-                thresh_val = SEMANTIC_THRESH_BASE + SEMANTIC_THRESH_MULTIPLIER * math.sqrt(ngram_similarity)
+                # Clamp 0.99: tanpa clamp formula menembus 1.0 pada ngram>70.6%
+                # sehingga cosine similarity (<=1.0) mustahil lolos — layer
+                # semantic mati matematis untuk dokumen overlap-tinggi.
+                thresh_val = min(0.99, SEMANTIC_THRESH_BASE + SEMANTIC_THRESH_MULTIPLIER * math.sqrt(ngram_similarity))
                 self.semantic_threshold = round(thresh_val, 4)
             
             logger.info("===== STARTING SEMANTIC SIMILARITY CHECK =====")
@@ -369,7 +382,10 @@ class SimilarityCalculator:
                         
                         plagiarized_sentences_data.append({
                             'text': unmatched_sentences[unmatched_idx],
-                            'source_id': len(top_sources) + 1,
+                            # Di-remap ke indeks display_sources di akhir calculate();
+                            # nilai lama len(top_sources)+1 adalah ID phantom yang
+                            # warnanya cycle kembali ke warna sumber pertama.
+                            'source_id': 0,
                             'detection_method': 'semantic',
                             'similarity_score': best_match['similarity_score'],
                             'matched_source': best_match['source_url'],
@@ -446,6 +462,12 @@ class SimilarityCalculator:
             display_sources = [s for s in sorted_sources if s['percentage'] >= 1.0]
             if not display_sources and total_similarity >= 1.0:
                 display_sources = sorted_sources[:10]
+
+        # Remap source_id semua entri plagiarized ke indeks display_sources
+        # (1-based, konsisten dengan daftar sumber di PDF/report) via URL.
+        _url_to_display_id = {s.get('url'): _i + 1 for _i, s in enumerate(display_sources)}
+        for _entry in plagiarized_sentences_data:
+            _entry['source_id'] = _url_to_display_id.get(_entry.get('matched_source'), 0)
 
         # [FITUR 26 Sep] Per-Section Breakdown: skor per bab/section.
         # Dihitung dari array match global yang sudah final (termasuk semantic).

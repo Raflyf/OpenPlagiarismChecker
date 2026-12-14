@@ -739,7 +739,18 @@ def fetch_onesearch_id(probe, cutoff_year=None):
             for doc in docs:
                 title = doc.get("title", "")
                 abstract = doc.get("description", "") or doc.get("abstract", "")
-                p_url = doc.get("url", "") or doc.get("link", [""])[0] if isinstance(doc.get("link"), list) else doc.get("link", "")
+                # Ekstraksi eksplisit: versi ringkas lama
+                # `doc.get("url") or doc.get("link", [""])[0] if isinstance(...) else ...`
+                # ter-parse sebagai `(a or b) if cond else c` — URL field hilang
+                # bila link berupa string, dan link=[] memicu IndexError yang
+                # membuang SELURUH hasil fetch.
+                p_url = doc.get("url", "") or ""
+                if not p_url:
+                    _link = doc.get("link")
+                    if isinstance(_link, list) and _link:
+                        p_url = _link[0]
+                    elif isinstance(_link, str):
+                        p_url = _link
                 if not p_url and doc.get("id"):
                     p_url = f"https://onesearch.id/Record/{doc.get('id')}"
                 combined = f"{title}. {abstract}"
