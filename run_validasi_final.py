@@ -198,7 +198,11 @@ for grp in ["2026", "2025"]:
             _delta_s = f"{r['delta']:+.2f}" if r.get('delta') is not None else "n/a"
             print(f"  {r['name']:28} {r['score']:6.2f}%  target {r['target']}%  delta {_delta_s}{extra}", flush=True)
             if r.get("target") is not None:
-                all_pairs.append((r["score"], r["target"]))
+                # Untuk dokumen hidden-text, target referensi adalah skor
+                # "fooled" (mesin referensi tidak membuang teks tersembunyi) —
+                # MAE harus memakai skor yang sebanding dengan target.
+                _pair_score = r.get("fooled_similarity") if r.get("fooled_similarity") is not None else r["score"]
+                all_pairs.append((_pair_score, r["target"]))
         else:
             print(f"  {r['name']:28} SKIP — {r.get('note', '?')[:50]}", flush=True)
 

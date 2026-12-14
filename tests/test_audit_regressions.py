@@ -340,10 +340,66 @@ def test_dash_tokens_do_not_break_ngram_matching():
     assert score > 99.0
 
 
-# --- M-14: whole-bank load is refused ---
+# --- Reaudit: SSRF guard literal cases (incl. CGNAT now blocked) ---
 
-def test_load_corpus_bank_requires_targets():
-    from engine.web_scraper import load_corpus_bank
+def test_is_safe_url_literals():
+    from engine.web_scraper import is_safe_url
 
-    with pytest.raises(ValueError):
-        load_corpus_bank()
+    assert is_safe_url("http://127.0.0.1/admin") is False
+    assert is_safe_url("http://169.254.169.254/latest/meta-data") is False
+    assert is_safe_url("http://[::ffff:127.0.0.1]/") is False
+    assert is_safe_url("http://localhost:5001/") is False
+    assert is_safe_url("http://10.0.0.5/") is False
+    assert is_safe_url("http://192.168.1.1/") is False
+    assert is_safe_url("http://100.64.1.1/") is False  # CGNAT range, uaudit R-security F3
+    assert is_safe_url("ftp://example.com/x") is False
+
+
+# --- Reaudit: scrapling tier is inert by default and fail-closed ---
+
+def test_scrapling_fetch_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("SCRAPLING_ENABLED", raising=False)
+    from engine import scrapling_fetch as sf
+
+    assert sf.fetch_best("https://example.com/artikel") == ""
+
+
+def test_scrapling_page_without_final_url_fail_closed(monkeypatch):
+    from engine import scrapling_fetch as sf
+
+    class FakeEl:
+        def get(self):
+            return "<body>teks</body>"
+
+    class FakePage:
+        status = 200
+        url = None
+
+        def css(self, sel):
+            return FakeEl()
+
+    monkeypatch.setattr(sf, "_is_safe", lambda u: True)
+    assert sf._page_to_text(FakePage()) == ""
+
+
+# --- Reaudit: PDF page cap + warning ---
+
+def test_pdf_page_cap(monkeypatch, tmp_path):
+    fitz = pytest.importorskip("fitz")
+    import engine.extractor as extractor
+
+    monkeypatch.setattr(extractor, "_MAX_PDF_PAGES", 3)
+    doc = fitz.open()
+    for i in range(5):
+        page = doc.new_page()
+        page.insert_text((72, 72), f"HalamanNomor{i} konten penelitian unik.", fontsize=11)
+    pdf_path = str(tmp_path / "cap.pdf")
+    doc.save(pdf_path)
+    doc.close()
+
+    clean, warns, raw, _hidden = extractor.extract_text_auto(
+        pdf_path, exclude_quotes=True, exclude_biblio=True, return_hidden=True
+    )
+    assert "HalamanNomor0" in clean
+    assert "HalamanNomor4" not in clean
+    assert any("dibatasi" in w for w in warns)

@@ -204,43 +204,7 @@ def save_to_corpus_bank_supabase(new_corpus):
         return True
     return False
 
-# --- 2. Search Cache Supabase Functions ---
-
-def get_cached_results_supabase(query_hash):
-    """Mengambil hasil cache pencarian dari Supabase search_cache."""
-    if not is_supabase_configured():
-        return None
-    try:
-        url = f"{SUPABASE_URL}/rest/v1/search_cache?select=results_json&query_hash=eq.{query_hash}"
-        resp = _request_with_retry("GET", url, timeout=4.0, max_retries=2)
-        if resp and resp.status_code == 200:
-            rows = resp.json()
-            if rows:
-                return rows[0].get('results_json')
-    except Exception as e:
-        logger.warning(f"[Supabase] Warning get_cached_results: {e}")
-    return None
-
-def save_to_cache_supabase(query_hash, engine, results_dict):
-    """Menyimpan cache hasil pencarian ke Supabase search_cache dengan C3 Fix (on_conflict=query_hash)."""
-    if not is_supabase_configured():
-        return False
-    try:
-        # C3 Fix: tambahkan on_conflict=query_hash
-        url = f"{SUPABASE_URL}/rest/v1/search_cache?on_conflict=query_hash"
-        payload = {
-            "query_hash": query_hash,
-            "engine": engine,
-            "results_json": results_dict
-        }
-        headers = {"Prefer": "resolution=merge-duplicates"}
-        resp = _request_with_retry("POST", url, json=payload, headers=headers, timeout=5.0, max_retries=2)
-        return resp is not None and resp.status_code in (200, 201)
-    except Exception as e:
-        logger.warning(f"[Supabase] Warning save_to_cache: {e}")
-    return False
-
-# --- 3. Analysis Jobs Status Supabase Functions ---
+# --- 2. Analysis Jobs Status Supabase Functions ---
 
 def save_job_status_supabase(file_id, session_id, status, progress=0, message="", result_json=None):
     """Menyimpan atau memperbarui status job analisis di Supabase analysis_jobs dengan C3 Fix (on_conflict=file_id)."""

@@ -58,6 +58,19 @@ def generate_report_pdf(original_pdf_path, output_pdf_path, data):
         txt = item['text']
         if txt not in unique_phrases:
             unique_phrases[txt] = item
+
+    # Peta nomor sumber tampilan -> nomor badge pasca-dedup per domain.
+    # Daftar sumber di akhir laporan di-dedup per domain dan dinomori ulang;
+    # badge pada highlight wajib mengikuti nomor tersebut, bukan indeks
+    # sumber mentah (sebelumnya badge bisa menunjuk label yang salah).
+    _domain_to_badge = {}
+    _orig_to_badge = {}
+    for _idx0, _src in enumerate(data.get('sources', [])):
+        _url = _src.get('url', '')
+        _domain = _url.split('//')[-1].split('/')[0] if '//' in _url else _url
+        if _domain not in _domain_to_badge:
+            _domain_to_badge[_domain] = len(_domain_to_badge) + 1
+        _orig_to_badge[_idx0 + 1] = _domain_to_badge[_domain]
             
     import re
     # --- STEP 1: Berikan Highlight pada teks di PDF asli ---
@@ -99,8 +112,11 @@ def generate_report_pdf(original_pdf_path, output_pdf_path, data):
                 return False
             
             for text, item in unique_phrases.items():
-                source_id = item['source_id']
-                color = get_color_for_source(source_id)
+                source_id = _orig_to_badge.get(item['source_id'], item['source_id'])
+                # 0 = teratribusi ke sumber yang terfilter dari daftar tampil
+                # (exclude_small): badge abu "?" agar tidak menyamar sebagai
+                # nomor sumber lain.
+                color = get_color_for_source(source_id) if source_id else (0.55, 0.55, 0.55)
                 words = text.split()
                 
                 if len(words) >= 5:
@@ -361,7 +377,8 @@ def draw_badge(page, inst, source_id, color):
     # Lebar kotak menyesuaikan jumlah digit: angka 2-3 digit (10, 100) lebih lebar
     # dari 1 digit. Tanpa ini, digit terakhir jatuh di luar kotak -> teks putih di
     # atas latar putih = tak terlihat (mis. "100" tampak seperti "10").
-    n_digits = len(str(source_id))
+    label = str(source_id) if source_id else "?"
+    n_digits = len(label)
     extra_w = (n_digits - 1) * 4
     rect = fitz.Rect(inst.x0 - 8, inst.y0 - 6, inst.x0 + 4 + extra_w, inst.y0 + 4)
     page.draw_rect(rect, color=color, fill=color)
@@ -369,4 +386,4 @@ def draw_badge(page, inst, source_id, color):
     # Teks putih di dalam lencana
     text_x = inst.x0 - 6
     text_y = inst.y0 + 2
-    page.insert_text((text_x, text_y), str(source_id), fontsize=8, fontname="helv", color=(1,1,1))
+    page.insert_text((text_x, text_y), label, fontsize=8, fontname="helv", color=(1,1,1))

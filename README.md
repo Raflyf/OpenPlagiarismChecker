@@ -97,7 +97,7 @@ OpenPlagiarismChecker/
 
 ## Validation
 
-The regression suite covers the pure scoring and extraction functions (quote classification, bibliography exclusion, self-exclusion, attribution, redirect safety, and threshold behavior). Benchmark documents with reference scores are kept local because they contain student work; methodology and aggregate results are published in [docs/evaluation.md](docs/evaluation.md).
+The regression suite covers the pure scoring and extraction functions (quote classification, bibliography exclusion, self-exclusion, attribution, redirect safety, and threshold behavior). Install test dependencies with `pip install -r requirements-dev.txt`, then run `pytest -q`. Benchmark documents with reference scores are kept local because they contain student work; methodology and aggregate results are published in [docs/evaluation.md](docs/evaluation.md).
 
 ## Limitations
 

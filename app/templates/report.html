@@ -267,6 +267,12 @@
     <div class="similarity-score">
         <div class="score-number">{{ "%.0f"|format(data.total_similarity) }}<span class="score-percent">%</span></div>
     </div>
+
+    {% if data.ngram_similarity is defined and data.semantic_similarity is defined %}
+    <div style="text-align: center; font-size: 12px; color: #6b7280; margin-top: -14px; margin-bottom: 18px;">
+        N-gram persis: {{ "%.2f"|format(data.ngram_similarity) }}% &middot; Parafrasa semantik: +{{ "%.2f"|format(data.semantic_similarity) }}%
+    </div>
+    {% endif %}
     
     <div class="section-title">SIMILARITY INDEX</div>
     {% if data.fooled_similarity is not none %}
@@ -375,6 +381,9 @@
                     < <span class="stats-percent">1%</span>
                 {% else %}
                     <span class="stats-percent">{{ "%.0f"|format(source.percentage) }}%</span>
+                {% endif %}
+                {% if source.char_fuzzy_overlap is defined and source.char_fuzzy_overlap %}
+                <div style="font-size: 10px; color: #b45309;">karakter mirip: {{ "%.0f"|format(source.char_fuzzy_overlap * 100) }}%</div>
                 {% endif %}
             </div>
         </div>

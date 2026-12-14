@@ -93,10 +93,11 @@ def get_2026_dataset():
 
         # Fingerprint isi (teks dokumen + korpus) — kunci cache MAE lama hanya
         # slug+parameter sehingga perubahan korpus/teks memakai skor basi.
-        _fp = hashlib.sha256(
-            (doc_hash + "|" + "|".join(sorted(corpus.keys()))
-             + f"|{sum(len(t) for t in corpus.values())}").encode("utf-8")
-        ).hexdigest()[:16]
+        _fp_hash = hashlib.sha256()
+        for _u in sorted(corpus.keys()):
+            _fp_hash.update(_u.encode("utf-8"))
+            _fp_hash.update(hashlib.sha256(corpus[_u].encode("utf-8", errors="ignore")).digest())
+        _fp = hashlib.sha256((doc_hash + "|" + _fp_hash.hexdigest()).encode("utf-8")).hexdigest()[:16]
 
         docs.append({
             'name': slug,
@@ -120,34 +121,35 @@ except Exception:
     _sim_cache = {}
 
 def evaluate_mae(docs, base, multiplier):
-    """Menghitung MAE untuk kombinasi parameter (konstanta modul dipulihkan)."""
+    """Menghitung MAE untuk kombinasi parameter (konstanta modul dipulihkan
+    via finally, termasuk saat evaluasi gagal di tengah jalan)."""
     _orig = (shingling.SEMANTIC_THRESH_BASE, shingling.SEMANTIC_THRESH_MULTIPLIER)
     shingling.SEMANTIC_THRESH_BASE = base
     shingling.SEMANTIC_THRESH_MULTIPLIER = multiplier
-    
-    errors = []
-    for i, doc in enumerate(docs):
-        if not doc['corpus']: continue
-        
-        cache_key = f"{doc['name']}_{doc.get('text_hash', '?')}_{doc.get('fp', '?')}_{base:.4f}_{multiplier:.4f}"
-        if cache_key in _sim_cache:
-            total_sim = _sim_cache[cache_key]
-        else:
-            print(f"  [+] Mengevaluasi doc {i+1}/{len(docs)}: {doc['name']}...", flush=True)
-            sources, total_sim, phrases = calculate_similarity(
-                doc['text'], doc['corpus'], exclude_small=True, use_semantic=True, 
-                semantic_threshold="auto")
-            _sim_cache[cache_key] = total_sim
-            
-            # Auto-save ke disk
-            with open(CACHE_FILE, "w") as f:
-                json.dump(_sim_cache, f)
-            
-        errors.append(abs(round(total_sim) - doc['target']))
-        
-    result = sum(errors) / len(errors) if errors else 999.0
-    shingling.SEMANTIC_THRESH_BASE, shingling.SEMANTIC_THRESH_MULTIPLIER = _orig
-    return result
+    try:
+        errors = []
+        for i, doc in enumerate(docs):
+            if not doc['corpus']: continue
+
+            cache_key = f"{doc['name']}_{doc.get('text_hash', '?')}_{doc.get('fp', '?')}_{base:.4f}_{multiplier:.4f}"
+            if cache_key in _sim_cache:
+                total_sim = _sim_cache[cache_key]
+            else:
+                print(f"  [+] Mengevaluasi doc {i+1}/{len(docs)}: {doc['name']}...", flush=True)
+                sources, total_sim, phrases = calculate_similarity(
+                    doc['text'], doc['corpus'], exclude_small=True, use_semantic=True,
+                    semantic_threshold="auto")
+                _sim_cache[cache_key] = total_sim
+
+                # Auto-save ke disk
+                with open(CACHE_FILE, "w") as f:
+                    json.dump(_sim_cache, f)
+
+            errors.append(abs(round(total_sim) - doc['target']))
+
+        return sum(errors) / len(errors) if errors else 999.0
+    finally:
+        shingling.SEMANTIC_THRESH_BASE, shingling.SEMANTIC_THRESH_MULTIPLIER = _orig
 
 def sensitivity_analysis(docs):
     print("Mulai Threshold Sensitivity Analysis...", flush=True)
@@ -274,11 +276,14 @@ LOOCV membuktikan model tidak overfitted. Setiap dokumen secara bergantian menja
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(report)
         
-    # Also save artifact
-    artifact_path = os.path.join(os.environ.get('APPDATA_DIR', ''), "threshold_sensitivity_analysis.md")
+    # Also save artifact (best-effort: path tak valid tidak boleh menggagalkan laporan utama)
     if os.environ.get('APPDATA_DIR'):
-        with open(artifact_path, "w", encoding="utf-8") as f:
-            f.write(report)
+        try:
+            artifact_path = os.path.join(os.environ.get('APPDATA_DIR', ''), "threshold_sensitivity_analysis.md")
+            with open(artifact_path, "w", encoding="utf-8") as f:
+                f.write(report)
+        except Exception as artifact_e:
+            print(f"Peringatan: gagal menyimpan artefak APPDATA: {artifact_e}", flush=True)
             
     print(f"\nLaporan disimpan ke {out_path}")
 

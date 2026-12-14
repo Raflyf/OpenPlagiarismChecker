@@ -11,14 +11,14 @@ Modul ini mengimplementasikan hal yang sama secara lokal:
 - Setiap dokumen yang selesai dianalisis disimpan (teks + metadata) di SQLite.
 - Sebelum analisis internet, dokumen baru diperiksa dulu terhadap repositori ini
   (instan, tanpa jaringan).
-- Hasil dari repositori internal diberi label sumber "Student Paper Repository"
-  sehingga pengguna tahu asal kecocokan.
+- Hasil dari repositori internal diberi prefix sumber khusus
+  "student-paper://<nama-file>#<hash>" sehingga dapat dilacak asalnya.
 
 PRIVASI & ETIKA:
 - Repositori bersifat LOKAL (tidak diunggah ke internet, tidak di-commit ke git).
 - Nama file disimpan untuk identifikasi; teks lengkap hanya di disk lokal.
 - Bisa dinonaktifkan via env STUDENT_REPO_ENABLED=0.
-- Bisa dibersihkan via fungsi clear_repository() atau menghapus file DB.
+- Bisa dibersihkan dengan menghapus file DB (student_repo.db).
 
 Cara kerja (sama seperti Turnitin):
 1. analyze() memanggil check_against_repository() sebelum scraping internet.
