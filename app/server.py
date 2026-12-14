@@ -225,13 +225,18 @@ _CONCURRENCY_SEMAPHORE = threading.Semaphore(_MAX_CONCURRENT_JOBS)
 
 def process_document(file_id, filepath, original_filename, exclude_quotes=True, exclude_biblio=True, exclude_small=False, use_semantic=False, use_internet=True, force_scrape=False, exclude_abstract=True):
     def set_progress(pct, msg):
+        # Snapshot di dalam lock, POST Supabase (jaringan, bisa lambat) di LUAR
+        # lock — sebelumnya lock global tertahan selama POST+retry pada setiap
+        # tick progress sehingga /status & /cancel ikut membeku.
+        supa_args = None
         with RESULTS_DB_LOCK:
             if file_id in results_db:
-                results_db[file_id]['progress'] = pct
-                results_db[file_id]['message'] = msg
-                session_id = results_db[file_id].get('session_id', '')
-                status = results_db[file_id].get('status', 'processing')
-                save_job_status_supabase(file_id, session_id, status, pct, msg)
+                entry = results_db[file_id]
+                entry['progress'] = pct
+                entry['message'] = msg
+                supa_args = (entry.get('session_id', ''), entry.get('status', 'processing'), pct, msg)
+        if supa_args is not None:
+            save_job_status_supabase(file_id, *supa_args)
 
     global _metric_total_docs, _metric_total_errors, _metric_processing_time
     start_time_process = time.time()

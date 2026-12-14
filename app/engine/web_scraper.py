@@ -123,8 +123,20 @@ def init_bank_db():
                     logger.info("[Bank] Warning migrasi: %s", e)
         _bank_initialized = True
 
+# Cache TTL untuk daftar URL bank: sebelumnya SELURUH tabel (50rb+ baris lokal
+# + pagination penuh Supabase) dipindai ulang pada setiap run scrape. URL bank
+# hanya bertambah; save_to_corpus_bank_local memperbarui cache yang ada.
+_BANK_URLS_CACHE = {"ts": 0.0, "urls": None}
+_BANK_URLS_TTL_SECONDS = float(os.environ.get("BANK_URLS_CACHE_SECONDS", "120"))
+
+
 def get_bank_urls() -> Set[str]:
-    """Mengembalikan set URL yang tersimpan di bank.db lokal & Supabase (instan <1ms)."""
+    """Mengembalikan set URL yang tersimpan di bank.db lokal & Supabase (via cache TTL)."""
+    with _bank_lock:
+        if _BANK_URLS_CACHE["urls"] is not None and \
+                time.time() - _BANK_URLS_CACHE["ts"] < _BANK_URLS_TTL_SECONDS:
+            return set(_BANK_URLS_CACHE["urls"])
+
     urls = set()
     try:
         init_bank_db()
@@ -134,10 +146,13 @@ def get_bank_urls() -> Set[str]:
             urls.update(row[0] for row in cur.fetchall())
     except Exception as e:
         logger.info("[Bank] Warning read bank_urls local: %s", e)
-        
+
     if supa_urls := get_bank_urls_supabase():
         urls.update(supa_urls)
-        
+
+    with _bank_lock:
+        _BANK_URLS_CACHE["urls"] = set(urls)
+        _BANK_URLS_CACHE["ts"] = time.time()
     return urls
 
 def get_bank_texts(target_urls: list[str]) -> Dict[str, str]:
@@ -198,6 +213,8 @@ def save_to_corpus_bank_local(new_corpus: Dict[str, str]):
                 ]
                 cur.executemany("INSERT OR IGNORE INTO corpus (url, text) VALUES (?, ?)", items)
                 conn.commit()
+                if _BANK_URLS_CACHE["urls"] is not None:
+                    _BANK_URLS_CACHE["urls"].update(u for u, _t in items)
                 cur.execute("SELECT COUNT(*) FROM corpus")
                 total = cur.fetchone()[0]
                 logger.info("[Bank] Tersimpan ke bank.db (total: %s sumber)", total)

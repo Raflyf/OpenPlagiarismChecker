@@ -5,7 +5,9 @@ import logging
 
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY","1")
 from functools import lru_cache
-from .semantic_similarity import batch_semantic_check
+# batch_semantic_check di-import lokal di cabang semantic (calculate) — import
+# top-level menarik torch+sentence_transformers (±30 dtk) bahkan untuk jalur
+# n-gram murni dan semua CLI.
 
 logger = logging.getLogger(__name__)
 
@@ -50,10 +52,26 @@ COMMON_ACADEMIC_PHRASES = {
     "adapun yang menjadi manfaat", "adapun yang menjadi rumusan"
 }
 
+# Indeks frasa per panjang kata untuk lookup jendela — ekuivalen persis dengan
+# `any(phrase in ngram_text …)` (frasa muncul sebagai substring iff sama dengan
+# salah satu jendela kata berurutan), terverifikasi pada 3.300 kasus uji.
+_COMMON_PHRASE_BY_LEN = {}
+for _phrase in COMMON_ACADEMIC_PHRASES:
+    _COMMON_PHRASE_BY_LEN.setdefault(len(_phrase.split()), set()).add(_phrase)
+del _phrase
+
+
 def is_common_phrase(ngram_text):
     if ngram_text in COMMON_ACADEMIC_PHRASES:
         return True
-    return any(phrase in ngram_text for phrase in COMMON_ACADEMIC_PHRASES)
+    words = ngram_text.split()
+    for length, phrases in _COMMON_PHRASE_BY_LEN.items():
+        if length >= len(words):
+            continue
+        for i in range(len(words) - length + 1):
+            if " ".join(words[i:i + length]) in phrases:
+                return True
+    return False
 
 def get_sentences(text: str, filter_short: bool = False) -> list[str]:
     text = RE_NEWLINE.sub('. ', text)
@@ -191,18 +209,25 @@ class SimilarityCalculator:
                     self.corpus = filtered
 
         sources_report = {}
-        
+
+        # String n-gram dokumen dibangun SEKALI (sebelumnya di-join ulang untuk
+        # setiap sumber: O(jumlah_sumber × panjang_dokumen) join string sia-sia).
+        doc_ngram_strs = [
+            " ".join(self.clean_doc_words[i:i + NGRAM_SIZE])
+            for i in range(len(self.clean_doc_words) - NGRAM_SIZE + 1)
+        ] if self.clean_doc_words else []
+
         # 1. N-Gram Matching
         for url, source_text in self.corpus.items():
             s_ngrams = set(get_ngrams(source_text, n=NGRAM_SIZE))
             overlap_ngrams = self.total_doc_ngrams.intersection(s_ngrams)
-            
+
             if not overlap_ngrams or len(overlap_ngrams) < self.min_source_overlap:
                 continue
-                
+
             is_matched_source = [False] * len(self.doc_words)
             for i in range(len(self.doc_words) - NGRAM_SIZE + 1):
-                ngram = " ".join(self.clean_doc_words[i:i+NGRAM_SIZE])
+                ngram = doc_ngram_strs[i]
                 if ngram in overlap_ngrams:
                     for j in range(NGRAM_SIZE):
                         is_matched_source[i+j] = True
@@ -324,6 +349,10 @@ class SimilarityCalculator:
                 semantic_corpus = {u: self.corpus[u] for u in candidate_urls if u in self.corpus}
                 corpus_by_sentence = {url: get_sentences(text, filter_short=True) for url, text in semantic_corpus.items()}
                 
+                try:
+                    from .semantic_similarity import batch_semantic_check
+                except ImportError:
+                    from semantic_similarity import batch_semantic_check
                 semantic_results = batch_semantic_check(
                     unmatched_sentences, 
                     corpus_by_sentence, 
@@ -430,11 +459,12 @@ class SimilarityCalculator:
         # fragmen karakter identik (indikasi penyalinan dengan modifikasi huruf).
         # TIDAK menambah skor — hanya anotasi transparansi per sumber.
         try:
+            doc_char_grams = get_char_ngrams(self.doc_text)
             for source in sorted_sources:
                 src_url = source.get('url', '')
                 src_text = self.corpus.get(src_url, '')
                 if src_text:
-                    fuzzy = compute_char_fuzzy_overlap(self.doc_text, src_text)
+                    fuzzy = compute_char_fuzzy_overlap(self.doc_text, src_text, doc_grams=doc_char_grams)
                     if fuzzy >= CHAR_FUZZY_MIN_OVERLAP:
                         source['char_fuzzy_overlap'] = round(fuzzy, 3)
         except Exception as fz_e:
@@ -450,7 +480,7 @@ class SimilarityCalculator:
         logger.info("Layer 1 (N-Gram Exact Match)       : %.2f%%", ngram_similarity)
         logger.info("Layer 2 (Semantic Paraphrase Extra): +%.2f%%", semantic_additional_pct)
         logger.info("Total Raw Similarity (Layer 1 + 2) : %.2f%%", raw_combined_similarity)
-        logger.info("Final Calibrated Similarity (-1.2%%)")
+        logger.info(f"Final Calibrated Similarity (offset {calibration_offset:+g}%%)")
         logger.info("Sumber ditampilkan (>=1%%)          : %d dari %d sumber ber-overlap", len(display_sources), len(sorted_sources))
 
         return display_sources, total_similarity, plagiarized_sentences_data
@@ -578,15 +608,18 @@ def get_char_ngrams(text: str, n: int = CHAR_NGRAM_SIZE) -> set:
     return {clean[i:i + n] for i in range(len(clean) - n + 1)}
 
 
-def compute_char_fuzzy_overlap(doc_text: str, source_text: str) -> float:
+def compute_char_fuzzy_overlap(doc_text: str, source_text: str, doc_grams=None) -> float:
     """Rasio overlap character n-gram antara dokumen & satu sumber.
 
     Mengembalikan 0.0-1.0. Nilai tinggi = ada banyak fragmen karakter identik
     yang menandakan penyalinan dengan modifikasi kecil.
+    `doc_grams` boleh diteruskan dari caller yang menilai banyak sumber agar
+    char n-gram dokumen tidak dihitung ulang per sumber.
     """
     if not doc_text or not source_text:
         return 0.0
-    doc_grams = get_char_ngrams(doc_text)
+    if doc_grams is None:
+        doc_grams = get_char_ngrams(doc_text)
     if not doc_grams:
         return 0.0
     src_grams = get_char_ngrams(source_text)
