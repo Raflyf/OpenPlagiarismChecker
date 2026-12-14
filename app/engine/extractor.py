@@ -364,12 +364,43 @@ def _bibliography_cut(text):
     return -1
 
 
+_RE_BIBLIO_FLAT = re.compile(
+    r"(?<![A-Za-z])(?:DAFTAR PUSTAKA|Daftar Pustaka|DAFTAR REFERENSI|Daftar Referensi|REFERENCES|References|BIBLIOGRAPHY|Bibliography)(?=\s*:?\s+[A-Z0-9])"
+)
+
+
+def _bibliography_cut_flat(flat_text):
+    """Heading bibliografi pada teks yang sudah di-collapse (jalur PDF).
+
+    Teks hasil ekstraksi PDF tidak memiliki newline (span digabung spasi),
+    sehingga regex baris-utuh tidak pernah cocok: eksklusi bibliografi PDF
+    adalah no-op sebelum perbaikan ini (terbukti pada dokumen uji nyata).
+    Heading pada teks datar hanya diterima bila frasa diikuti token
+    berkapital dan jendela 160 karakter berikutnya memuat tahun sitasi;
+    penyebutan di kalimat body ("DAFTAR PUSTAKA disebutkan ...") gagal di
+    kedua syarat itu sehingga tidak memotong ekor dokumen.
+    """
+    cut = -1
+    for m in _RE_BIBLIO_FLAT.finditer(flat_text):
+        if m.start() <= len(flat_text) * 0.5:
+            continue
+        window = flat_text[m.end():m.end() + 160]
+        if re.search(r"\b(?:19|20)\d{2}\b", window):
+            cut = m.start()
+    return cut
+
+
 def clean_text(text, exclude_quotes=True, exclude_biblio=True, exclude_abstract=True):
     if exclude_biblio:
         _cut = _bibliography_cut(text)
         if _cut != -1:
             text = text[:_cut]
     text = RE_SPACES.sub(' ', text).strip()
+    if exclude_biblio:
+        # Lapis kedua untuk teks datar hasil PDF (lihat _bibliography_cut_flat).
+        _cut_flat = _bibliography_cut_flat(text)
+        if _cut_flat != -1:
+            text = text[:_cut_flat].rstrip()
 
     # [1] Exclude Front Matter (Cover, Pengesahan, Daftar Isi) - Standar Industri
     upper_text = text.upper()
@@ -441,11 +472,22 @@ def clean_text(text, exclude_quotes=True, exclude_biblio=True, exclude_abstract=
 
         if split_quotes_by_citation is not None:
             qs = split_quotes_by_citation(text)
-            for cited in qs.get("cited", []):
-                # Hapus hanya kutipan yang disitasi (cari kemunculan persis)
-                for pat in (f'"{cited}"', f'“{cited}”'):
-                    if pat in text:
-                        text = text.replace(pat, ' ')
+            _spans = qs.get("cited_spans") or []
+            if _spans:
+                # Hapus berdasarkan posisi persis kutipan yang disitasi.
+                # (text.replace berbasis teks ikut menghapus kutipan tak
+                # bersitasi yang teksnya identik dengan kembarannya.)
+                _kept_end = len(text) + 1
+                for _a, _b in sorted(set(_spans), reverse=True):
+                    if _b > _kept_end:
+                        continue
+                    text = text[:_a] + " " + text[_b:]
+                    _kept_end = _a
+            else:
+                for cited in qs.get("cited", []):
+                    for pat in (f'"{cited}"', f'“{cited}”'):
+                        if pat in text:
+                            text = text.replace(pat, ' ', 1)
         else:
             # Fallback perilaku lama bila modul tidak tersedia
             text = RE_STRAIGHT_QUOTES.sub('', text)

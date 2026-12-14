@@ -126,6 +126,9 @@ class SimilarityCalculator:
         self.min_source_overlap = 1
         self.is_cancelled_cb = None
 
+        self._semantic_auto = True
+        self._norm_words = []
+        self._norm_idx = []
         self.doc_spans = []
         self.doc_words = []
         self.total_doc_words = 0
@@ -141,6 +144,7 @@ class SimilarityCalculator:
     def set_semantic(self, use_semantic, threshold="auto", max_sources=None):
         self.use_semantic = use_semantic
         self.semantic_threshold = threshold
+        self._semantic_auto = (threshold == "auto")
         self.semantic_max_sources = max_sources
         return self
 
@@ -158,8 +162,24 @@ class SimilarityCalculator:
         self.total_doc_words = len(self.doc_words)
         
         if self.total_doc_words > 0:
-            self.total_doc_ngrams = set(get_ngrams(self.doc_text, n=NGRAM_SIZE))
             self.clean_doc_words = [RE_NON_ALPHANUMERIC.sub('', w).lower() for w in self.doc_words]
+            # Urutan kata ternormalisasi untuk n-gram: token yang menjadi
+            # kosong setelah pembersihan (mis. dash "—" berdiri sendiri)
+            # dibuang dari urutan — sama seperti tokenisasi get_ngrams_cached
+            # — sambil mengingat indeks kata aslinya untuk penandaan.
+            # (Sebelumnya n-gram dibangun dari clean_doc_words termasuk
+            # token kosong, sehingga dokumen berisi dash tidak pernah match
+            # dan bisa bernilai 0% bahkan terhadap dirinya sendiri.)
+            self._norm_words = []
+            self._norm_idx = []
+            for _i, _w in enumerate(self.clean_doc_words):
+                if _w:
+                    self._norm_words.append(_w)
+                    self._norm_idx.append(_i)
+            self.total_doc_ngrams = {
+                _g for _i in range(len(self._norm_words) - NGRAM_SIZE + 1)
+                if not is_common_phrase(_g := " ".join(self._norm_words[_i:_i + NGRAM_SIZE]))
+            }
 
     def _check_cancelled(self):
         if self.is_cancelled_cb and self.is_cancelled_cb():
@@ -207,12 +227,13 @@ class SimilarityCalculator:
 
         sources_report = {}
 
-        # String n-gram dokumen dibangun SEKALI (sebelumnya di-join ulang untuk
-        # setiap sumber: O(jumlah_sumber × panjang_dokumen) join string sia-sia).
+        # String n-gram dokumen dibangun SEKALI dari urutan ternormalisasi
+        # (sebelumnya di-join ulang untuk setiap sumber: O(jumlah_sumber ×
+        # panjang_dokumen) join string sia-sia).
         doc_ngram_strs = [
-            " ".join(self.clean_doc_words[i:i + NGRAM_SIZE])
-            for i in range(len(self.clean_doc_words) - NGRAM_SIZE + 1)
-        ] if self.clean_doc_words else []
+            " ".join(self._norm_words[i:i + NGRAM_SIZE])
+            for i in range(len(self._norm_words) - NGRAM_SIZE + 1)
+        ] if self._norm_words else []
 
         # 1. N-Gram Matching
         for url, source_text in self.corpus.items():
@@ -223,11 +244,10 @@ class SimilarityCalculator:
                 continue
 
             is_matched_source = [False] * len(self.doc_words)
-            for i in range(len(self.doc_words) - NGRAM_SIZE + 1):
-                ngram = doc_ngram_strs[i]
+            for i, ngram in enumerate(doc_ngram_strs):
                 if ngram in overlap_ngrams:
-                    for j in range(NGRAM_SIZE):
-                        is_matched_source[i+j] = True
+                    for j in self._norm_idx[i:i + NGRAM_SIZE]:
+                        is_matched_source[j] = True
                         
             self._fill_gaps(is_matched_source)
                         
@@ -252,10 +272,9 @@ class SimilarityCalculator:
             global_overlap_ngrams.update(s['overlap_ngrams'])
             
         is_matched_global = [False] * len(self.doc_words)
-        for i in range(len(self.doc_words) - NGRAM_SIZE + 1):
-            ngram = doc_ngram_strs[i]
+        for i, ngram in enumerate(doc_ngram_strs):
             if ngram in global_overlap_ngrams:
-                for j in range(i, i+NGRAM_SIZE):
+                for j in self._norm_idx[i:i + NGRAM_SIZE]:
                     is_matched_global[j] = True
 
         self._fill_gaps(is_matched_global)
@@ -320,12 +339,20 @@ class SimilarityCalculator:
 
         semantic_plagiarized_words = 0
         if self.use_semantic and self.corpus:
-            if self.semantic_threshold == "auto":
-                # Clamp 0.99: tanpa clamp formula menembus 1.0 pada ngram>70.6%
-                # sehingga cosine similarity (<=1.0) mustahil lolos — layer
-                # semantic mati matematis untuk dokumen overlap-tinggi.
-                thresh_val = min(0.99, SEMANTIC_THRESH_BASE + SEMANTIC_THRESH_MULTIPLIER * math.sqrt(ngram_similarity))
-                self.semantic_threshold = round(thresh_val, 4)
+            # Threshold efektif dihitung lokal setiap calculate(): mode "auto"
+            # tidak lagi menimpa self.semantic_threshold menjadi float basi
+            # untuk pemanggilan berikutnya pada instance yang sama, dan
+            # threshold eksplisit maupun auto sama-sama di-clamp <= 0.99
+            # (cosine <= 1.0; tanpa clamp layer semantic mati matematis pada
+            # overlap tinggi).
+            if self._semantic_auto:
+                _eff = SEMANTIC_THRESH_BASE + SEMANTIC_THRESH_MULTIPLIER * math.sqrt(ngram_similarity)
+            else:
+                try:
+                    _eff = float(self.semantic_threshold)
+                except (TypeError, ValueError):
+                    _eff = SEMANTIC_THRESH_BASE + SEMANTIC_THRESH_MULTIPLIER * math.sqrt(ngram_similarity)
+            self.semantic_threshold = round(min(0.99, _eff), 4)
             
             logger.info("===== STARTING SEMANTIC SIMILARITY CHECK =====")
             logger.info("Threshold: %s, Total sentences: %s", self.semantic_threshold, len(self.doc_spans))
@@ -435,24 +462,11 @@ class SimilarityCalculator:
         # manipulasi skor, bukan kalibrasi — dan membuat skor tidak dapat
         # dipertanggungjawabkan secara akademik.
         #
-        # Kalibrasi yang SAH adalah yang diterapkan pada PARAMETER (threshold semantic),
-        # bukan pada hasil akhir. Kalibrasi threshold sudah dihitung secara empiris:
-        #   threshold = SEMANTIC_THRESH_BASE + SEMANTIC_THRESH_MULTIPLIER * sqrt(ngram)
-        # dengan konstanta yang di-sweep terhadap benchmark (lihat calibration_result.json).
-        # Skor akhir = murni hasil perhitungan overlap N-Gram + Semantic, tanpa potongan.
-        #
-        # Backward-compat: bila ada yang butuh mode kalibrasi lama (mis. untuk analisis),
-        # bisa diaktifkan via env SCORE_CALIBRATION_OFFSET (default 0 = TANPA potongan).
-        calibration_offset = float(os.environ.get("SCORE_CALIBRATION_OFFSET", "0"))
-        calibration_ratio = 1.0
-        if calibration_offset != 0 and total_similarity > 0:
-            calibrated_total = max(0.0, total_similarity - calibration_offset)
-            calibration_ratio = calibrated_total / total_similarity
-            total_similarity = calibrated_total
-
-            for source in sorted_sources:
-                source['percentage'] *= calibration_ratio
-                source['sort_score'] = source['percentage']
+        # Skor akhir MURNI overlap N-Gram + Semantic. Kalibrasi hanya pada
+        # parameter threshold semantic (lihat calibration_result.json).
+        # Mekanisme potongan skor via env (SCORE_CALIBRATION_OFFSET, dihapus
+        # pada reaudit 2026-12-14) sengaja dibuang: skor yang dapat digeser
+        # dari luar tidak dapat dipertahankan sebagai pengukuran yang valid.
 
         display_sources = sorted_sources
         if self.exclude_small:
@@ -515,7 +529,7 @@ class SimilarityCalculator:
         logger.info("Layer 1 (N-Gram Exact Match)       : %.2f%%", ngram_similarity)
         logger.info("Layer 2 (Semantic Paraphrase Extra): +%.2f%%", semantic_additional_pct)
         logger.info("Total Raw Similarity (Layer 1 + 2) : %.2f%%", raw_combined_similarity)
-        logger.info(f"Final Calibrated Similarity (offset {calibration_offset:+g}%%)")
+        logger.info("Final Similarity (murni overlap, tanpa potongan)")
         logger.info("Sumber ditampilkan (>=1%%)          : %d dari %d sumber ber-overlap", len(display_sources), len(sorted_sources))
 
         return display_sources, total_similarity, plagiarized_sentences_data

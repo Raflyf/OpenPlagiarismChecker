@@ -582,7 +582,11 @@ def fetch_ddgs(probe, cutoff_year=None):
         results = []
         for backend in ("lite", "html", "auto"):
             try:
-                results = ddgs.text(query, max_results=25, backend=backend, timeout=10)
+                try:
+                    results = ddgs.text(query, max_results=25, backend=backend, timeout=10)
+                except TypeError:
+                    # Versi ddgs lama tidak mengenal kwarg timeout.
+                    results = ddgs.text(query, max_results=25, backend=backend)
                 if results:
                     break
             except Exception:
@@ -738,6 +742,8 @@ def fetch_onesearch_id(probe, cutoff_year=None):
                         p_url = _link
                 if not p_url and doc.get("id"):
                     p_url = f"https://onesearch.id/Record/{doc.get('id')}"
+                if p_url and not isinstance(p_url, str):
+                    continue  # payload tak terduga (mis. link berupa dict) — lewati dokumen ini saja
                 combined = f"{title}. {abstract}"
                 if p_url and len(combined) > 50:
                     urls_found.append(p_url)
@@ -1023,7 +1029,9 @@ class APICircuitBreaker:
     _FAIL_COUNTS = {}
     _LOCK = __import__('threading').Lock()
     COOLDOWN = 60  # turun dari 120s agar API yang recover cepat bisa dipakai lagi
-    FAILURE_THRESHOLD = 3  # kegagalan beruntun sebelum cooldown (lihat call_api_safe_v2)
+    # 12 kegagalan beruntun: threshold 3 terbukti men-trip API sehat yang
+    # probe-nya memang sering kosong secara sah (reaudit correctness R2).
+    FAILURE_THRESHOLD = 12
 
     @classmethod
     def is_available(cls, api_name):
@@ -1208,9 +1216,15 @@ def fetch_probe_multi(probe, cutoff_year=None):
                 if len(texts) < len(urls):
                     texts = list(texts) + [""] * (len(urls) - len(texts))
                 for u, t in zip(urls, texts):
-                    if u:
+                    if u and isinstance(u, str):
                         if t and len(t) >= 50:
                             group_preloaded[u] = t
+                            # Abstrak pendek (umumnya <3000 char) tidak boleh
+                            # membayangi full-text OA: tetap antrekan unduhan;
+                            # hasil unduhan menimpa preloaded di scrape_all
+                            # hanya bila berhasil (>150 char).
+                            if len(t) < 3000:
+                                group_normal.append(u)
                         else:
                             group_normal.append(u)
         return group_preloaded, group_normal, group_stats
@@ -1675,8 +1689,10 @@ def scrape_all_candidates(urls, preloaded_corpus, progress_cb=None):
         corpus.update(cached_texts)
         logger.info(f"[Bank] {len(cached_texts)} sumber ditemukan di bank.db lokal (skip scrape)")
     
-    # Hapus URL yang sudah ada di bank / preloaded (tak perlu scrape ulang)
-    urls = [u for u in urls if u not in bank_urls and u not in corpus]
+    # Hapus URL yang sudah ada di bank / preloaded (tak perlu scrape ulang),
+    # KECUALI preloaded pendek (<3000 char, abstrak): unduhan tetap dicoba
+    # agar full-text menimpanya bila berhasil.
+    urls = [u for u in urls if u not in bank_urls and not (u in corpus and len(corpus[u]) >= 3000)]
 
     if not urls:
         save_to_corpus_bank(corpus)

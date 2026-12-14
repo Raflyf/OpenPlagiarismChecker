@@ -245,10 +245,13 @@ def test_circuit_breaker_threshold():
     def ok(probe, cutoff_year=None):
         return (["https://x"], [])
 
-    call_api_safe_v2("t1", empty, "p")
-    call_api_safe_v2("t1", empty, "p")
+    # Sparse-but-healthy APIs legitimately return empty often: a few empties
+    # must not trip the breaker (reaudit R2 — threshold is 12 consecutive).
+    for _ in range(3):
+        call_api_safe_v2("t1", empty, "p")
     assert APICircuitBreaker.is_available("t1")
-    call_api_safe_v2("t1", empty, "p")
+    for _ in range(9):
+        call_api_safe_v2("t1", empty, "p")
     assert not APICircuitBreaker.is_available("t1")
     APICircuitBreaker.record_success("t1")
     assert APICircuitBreaker.is_available("t1")
@@ -277,6 +280,64 @@ def test_extractor_hidden_font_split(tmp_path):
     assert "KataAjaibTersembunyi" not in clean
     assert "KataAjaibTersembunyi" in raw
     assert hidden_spans, "small-font span should be reported as hidden"
+
+
+# --- Reaudit R1: bibliography exclusion must work on flattened PDF text ---
+
+def test_biblio_flat_pdf_text_cut_but_mention_kept():
+    from engine.extractor import clean_text
+
+    # Flattened like PDF pipeline output (space-joined spans, no newlines):
+    # real heading followed by entries with years must be cut.
+    flat = (
+        "BAB 1 PENDAHULUAN " + "isi penelitian " * 120
+        + "DAFTAR PUSTAKA Adi Pratama, S. (2020). Judul buku pertama. Jones, K. (2021). Buku kedua."
+    )
+    out = clean_text(flat, exclude_quotes=False, exclude_biblio=True, exclude_abstract=False)
+    assert "Adi Pratama" not in out
+    assert "isi penelitian" in out
+
+    # In-body mention followed by lowercase verb must NOT cut.
+    mention = (
+        "BAB 1 PENDAHULUAN " + "isi penelitian " * 120
+        + "DAFTAR PUSTAKA disebutkan di bagian akhir dokumen ini sebagai lampiran. "
+        + "kesimpulan penting " * 40
+    )
+    out2 = clean_text(mention, exclude_quotes=False, exclude_biblio=True, exclude_abstract=False)
+    assert "kesimpulan penting" in out2
+
+
+# --- Reaudit R3: citations containing periods are still citations ---
+
+def test_citation_with_abbreviation_periods():
+    from engine.quote_intelligence import split_quotes_by_citation
+
+    res = split_quotes_by_citation('"Hasil meningkat signifikan" (Smith et al. 2024).')
+    assert res["cited"] == ["Hasil meningkat signifikan"]
+    res2 = split_quotes_by_citation('Menurut Dr. Smith (2024), "hasilnya sangat meyakinkan" dan terbukti.')
+    assert res2["cited"] == ["hasilnya sangat meyakinkan"]
+
+
+# --- Reaudit R4: identical cited/uncited twins — only the cited copy is removed ---
+
+def test_clean_text_twin_quotes_positional():
+    from engine.extractor import clean_text
+
+    doc = '"Teks yang sama persis" kata pembuka. Menurut Lee (2019), "Teks yang sama persis" hal ini.'
+    out = clean_text(doc, exclude_quotes=True, exclude_biblio=False, exclude_abstract=False)
+    assert out.count("Teks yang sama persis") == 1
+
+
+# --- Reaudit R10: punctuation-only tokens (dashes) must not break matching ---
+
+def test_dash_tokens_do_not_break_ngram_matching():
+    from engine.shingling import SimilarityCalculator
+
+    words = ("penelitian analisis data hasil menunjukkan bahwa metode pengujian hipotesis "
+             "dalam konteks sosial masyarakat indonesia modern — berbasis bukti empiris lapangan — ").split()
+    doc = " ".join(words * 20)
+    _sources, score, _phrases = SimilarityCalculator(doc, {"srcA": doc}).set_semantic(False).calculate()
+    assert score > 99.0
 
 
 # --- M-14: whole-bank load is refused ---

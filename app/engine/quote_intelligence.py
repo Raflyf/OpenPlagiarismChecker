@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 #   (2024)  [1]  [1,2]  Superscript-style [12]
 _RE_CITATION_PAREN = re.compile(
     r"\(\s*[A-Z][A-Za-z.'\-]+(?:\s+(?:et\s+al\.?|dkk\.?|&\s+[A-Z][A-Za-z.'\-]+))?"
-    r"(?:,\s*\d{4}[a-z]?)?(?:\s*,\s*(?:hlm|hal|p|pp)\.?\s*\d+[-\d]*)?\s*\)"
+    r"(?:,?\s*\d{4}[a-z]?)?(?:\s*,\s*(?:hlm|hal|p|pp)\.?\s*\d+[-\d]*)?\s*\)"
 )
 _RE_CITATION_YEAR_ONLY = re.compile(r"\(\s*\d{4}[a-z]?\s*\)")
 _RE_CITATION_BRACKET = re.compile(r"\[\s*\d{1,3}(?:\s*[,-]\s*\d{1,3})*\s*\]")
@@ -64,6 +64,25 @@ def is_cited_quote(quote_text: str, surrounding_text: str) -> bool:
     )
 
 
+_ABBREV_WORDS = {"al", "dr", "mr", "mrs", "ms", "prof", "vs", "dkk", "hlm", "hal", "no", "vol", "ed", "pen"}
+
+
+def _sentence_boundary_ends(text: str):
+    """Posisi akhir batas kalimat sejati dalam jendela konteks.
+
+    Titik pada singkatan ("et al.", "Dr.", "hlm. 45") bukan batas kalimat;
+    tanpa guard ini, sitasi seperti "(Smith et al. 2024)" terpotong di
+    tengah dan kutipan bersitasi terklasifikasi sebagai uncited.
+    """
+    ends = []
+    for m in re.finditer(r"[.!?][\"”)]?\s", text):
+        word_m = re.search(r"([A-Za-z]{1,6})$", text[:m.start()])
+        if word_m and word_m.group(1).lower() in _ABBREV_WORDS:
+            continue
+        ends.append(m.end())
+    return ends
+
+
 def split_quotes_by_citation(text: str) -> dict:
     """Pisahkan kutipan menjadi cited (disitasi) dan uncited (disalin mentah).
 
@@ -74,7 +93,7 @@ def split_quotes_by_citation(text: str) -> dict:
     Kutipan TANPA sitasi tetap dihitung sebagai plagiarisme — ini yang versi
     lama sistem kita lewatkan karena semua kutipan dihapus tanpa pandang bulu.
     """
-    result = {"cited": [], "uncited": []}
+    result = {"cited": [], "uncited": [], "cited_spans": []}
     if not text:
         return result
 
@@ -96,17 +115,18 @@ def split_quotes_by_citation(text: str) -> dict:
             # potong konteks "before" pada batas kalimat terakhir di jendela
             # (sebelumnya sitasi kalimat sebelumnya ikut terbaca -> kutipan
             # tanpa sitasi terklasifikasi cited lalu dikecualikan dari skor).
-            _bounds = [mm.end() for mm in re.finditer(r"[.!?][\"”)]?\s", before)]
+            _bounds = _sentence_boundary_ends(before)
             if _bounds:
                 before = before[_bounds[-1]:]
             after_full = text[m.end():min(len(text), m.end() + 70)]
-            # Ambil hanya sampai akhir kalimat yang sama (titik pertama menandakan
-            # sitasi setelahnya milik kalimat/kutipan lain).
-            end_of_sentence = re.search(r"[.!?]\s", after_full)
-            after = after_full[:end_of_sentence.start() + 1] if end_of_sentence else after_full
+            # Ambil hanya sampai akhir kalimat yang sama (batas kalimat sejati
+            # pertama menandakan sitasi setelahnya milik kalimat lain).
+            _after_bounds = _sentence_boundary_ends(after_full)
+            after = after_full[:_after_bounds[0]] if _after_bounds else after_full
             ctx = before + " " + after
             if is_cited_quote(quote, ctx):
                 result["cited"].append(quote)
+                result["cited_spans"].append((m.start(), m.end()))
             else:
                 result["uncited"].append(quote)
     return result
