@@ -63,6 +63,9 @@ catatan_sistem.md
 # korpus sendiri via scraping (atau restore dari backup terpisah).
 app/frozen_corpus/*.json
 
+# Artefak audit/repair sesi (probe, baseline snapshot, output sub-agen)
+scratch/
+
 # Log & hasil validasi sementara (permanen tersimpan di docs/validasi_live_26sep/)
 _validasi_*.txt
 _validasi_*.json
