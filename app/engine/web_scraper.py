@@ -182,14 +182,17 @@ def get_bank_texts(target_urls: list[str]) -> Dict[str, str]:
     return result
 
 def load_corpus_bank(target_urls: Optional[list[str]] = None) -> Dict[str, str]:
-    """Load bank corpus on-demand for specific target_urls to prevent RAM explosion."""
-    if target_urls:
-        return get_bank_texts(target_urls)
-    init_bank_db()
-    with closing(_sqlite3.connect(_BANK_DB_PATH)) as conn:
-        cur = conn.cursor()
-        cur.execute("SELECT url, text FROM corpus")
-        return {row[0]: row[1] for row in cur}
+    """Load bank corpus HANYA untuk target_urls spesifik.
+
+    Varian tanpa argumen (memuat seluruh bank ke memori — kini 50rb+ sumber,
+    ratusan MB) dihapus: wajib eksplisit agar tidak ada pemanggil yang tidak
+    sengaja meledakkan RAM.
+    """
+    if not target_urls:
+        raise ValueError(
+            "load_corpus_bank wajib dipanggil dengan target_urls eksplisit "
+            "(lihat get_bank_texts); pemuatan seluruh bank ke memori dilarang.")
+    return get_bank_texts(target_urls)
 
 # [AUDIT FIX 26 Sep] Batas ukuran bank: teks per sumber dipotong agar DB tidak
 # tumbuh tanpa kendali. Bank adalah CACHE (bukan sumber skor) — potongan 250k
@@ -527,7 +530,7 @@ def fetch_garuda(probe, cutoff_year=None):
         query = urllib.parse.quote(short_probe)
         target_url = f"https://garuda.kemdiktisaintek.go.id/documents?q={query}"
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        res = _get_session().get(target_url, timeout=_REQUEST_TIMEOUT, headers=headers, verify=False)
+        res = _get_session().get(target_url, timeout=_REQUEST_TIMEOUT, headers=headers, verify=True)
         if res.status_code == 200:
             soup = BeautifulSoup(res.text, 'html.parser')
             for a_tag in soup.select('a.title-article'):
@@ -597,7 +600,7 @@ def fetch_ddgs(probe, cutoff_year=None):
         results = []
         for backend in ("lite", "html", "auto"):
             try:
-                results = ddgs.text(query, max_results=25, backend=backend)
+                results = ddgs.text(query, max_results=25, backend=backend, timeout=10)
                 if results:
                     break
             except Exception:
@@ -962,7 +965,7 @@ def fetch_indonesian_ethesis(probe, cutoff_year=None):
         headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
         for repo_name, search_url, rtype in repos:
             try:
-                res = requests.get(search_url, timeout=3.5, headers=headers, verify=False)
+                res = requests.get(search_url, timeout=3.5, headers=headers, verify=True)
                 if res.status_code != 200:
                     continue
                 soup = BeautifulSoup(res.text, "html.parser")
@@ -1035,8 +1038,10 @@ def fetch_google_search_native(probe, cutoff_year=None):
 
 class APICircuitBreaker:
     _FAILED_APIS = {}
+    _FAIL_COUNTS = {}
     _LOCK = __import__('threading').Lock()
     COOLDOWN = 60  # turun dari 120s agar API yang recover cepat bisa dipakai lagi
+    FAILURE_THRESHOLD = 3  # kegagalan beruntun sebelum cooldown (lihat call_api_safe_v2)
 
     @classmethod
     def is_available(cls, api_name):
@@ -1048,25 +1053,41 @@ class APICircuitBreaker:
     @classmethod
     def record_failure(cls, api_name):
         with cls._LOCK:
-            cls._FAILED_APIS[api_name] = __import__('time').time() + cls.COOLDOWN
+            count = cls._FAIL_COUNTS.get(api_name, 0) + 1
+            if count >= cls.FAILURE_THRESHOLD:
+                cls._FAILED_APIS[api_name] = __import__('time').time() + cls.COOLDOWN
+                cls._FAIL_COUNTS[api_name] = 0
+            else:
+                cls._FAIL_COUNTS[api_name] = count
 
     @classmethod
     def record_success(cls, api_name):
         with cls._LOCK:
             cls._FAILED_APIS.pop(api_name, None)
+            cls._FAIL_COUNTS.pop(api_name, None)
 
 
 def call_api_safe_v2(api_name, fetch_func, probe, cutoff_year=None):
-    """Panggil API dengan circuit breaker v2 (auto-recovery)."""
+    """Panggil API dengan circuit breaker v2 (auto-recovery).
+
+    Provider menelan error HTTP sendiri dan mengembalikan hasil kosong,
+    sehingga kegagalan hanya terlihat sebagai (urls, texts) kosong. Hasil
+    kosong dihitung sebagai failure menuju threshold breaker (bukan langsung
+    trip) — API yang mati total akan trip setelah 3 kegagalan beruntun,
+    API sehat dengan probe kosong sesekali tidak terpengaruh.
+    """
     if not APICircuitBreaker.is_available(api_name):
         return [], []
     try:
         urls, texts = fetch_func(probe, cutoff_year=cutoff_year)
-        APICircuitBreaker.record_success(api_name)
-        return urls, texts
     except Exception:
         APICircuitBreaker.record_failure(api_name)
         return [], []
+    if urls or texts:
+        APICircuitBreaker.record_success(api_name)
+    else:
+        APICircuitBreaker.record_failure(api_name)
+    return urls, texts
 
 def fetch_core_ac_uk(probe, cutoff_year=None):
     """CORE (core.ac.uk) — agregator open-access terbesar dunia (200M+ dokumen).
@@ -1460,6 +1481,12 @@ def _safe_get_following_redirects(url, timeout, headers, max_redirects=5):
                 stream=True, allow_redirects=False,
             )
         except requests.exceptions.SSLError:
+            # Fallback TLS-insecure sekarang opt-in eksplisit (sebelumnya
+            # diam-diam: SSLError apa pun langsung diulang dengan verify=False).
+            if os.environ.get("ALLOW_INSECURE_TLS_FALLBACK", "0") != "1":
+                return None
+            logger.warning("TLS verify gagal untuk %s — fallback verify=False "
+                           "(ALLOW_INSECURE_TLS_FALLBACK=1)", current[:80])
             try:
                 res = _get_session().get(
                     current, timeout=timeout, verify=False, headers=headers,

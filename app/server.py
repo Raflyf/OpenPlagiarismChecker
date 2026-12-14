@@ -51,7 +51,7 @@ import subprocess
 silence_stderr()
 try:
     from engine.extractor import extract_text_auto, get_sentences
-    from engine.web_scraper import get_candidate_urls, scrape_all_candidates, load_corpus_bank
+    from engine.web_scraper import get_candidate_urls, scrape_all_candidates
     from engine.shingling import calculate_similarity, SimilarityCalculator
     from engine.pdf_generator import generate_report_pdf
     from engine.supabase_client import save_job_status_supabase, get_job_status_supabase
@@ -208,10 +208,10 @@ def periodic_cleanup_task():
 cleanup_thread = threading.Thread(target=periodic_cleanup_task, daemon=True)
 cleanup_thread.start()
 
-# Jumlah kalimat-probe untuk mencari sumber di internet. SAMA dengan groundtruth
-# (run_test_groundtruth.py pakai 100) agar metodologi & skor localhost setara nilai
-# tervalidasi. Bisa diturunkan via env bila ingin lebih cepat (mengorbankan recall).
-INTERNET_MAX_PROBES = int(os.environ.get("INTERNET_MAX_PROBES", "100"))
+# Jumlah probe dihitung di process_document dengan formula yang PERSIS sama
+# dengan run_test_groundtruth.py: max(180, min(200, int(len(sentences)/2.5))).
+# (Variabel INTERNET_MAX_PROBES versi lama tidak pernah dipakai jalur mana pun
+# — hanya muncul di log — sehingga dihapus; log kini mencetak nilai aktual.)
 
 
 # Global semaphore: batasi maks 2 dokumen diproses BERSAMAAN.
@@ -275,7 +275,7 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
             pct = 5 + int((completed / total) * 45)  # 5% -> 50%
             set_progress(pct, f"Mencari sumber di internet ({completed}/{total})...")
 
-        logger.info(f"Mencari kandidat sumber (max_probes={INTERNET_MAX_PROBES}, metodologi groundtruth)...")
+        logger.info("Mencari kandidat sumber (metodologi groundtruth, probe adaptif 180-200)...")
 
         # FROZEN CACHE (key = hash ISI teks, bukan nama file): PDF sama persis -> baca
         # korpus beku -> skor identik tiap run (hilangkan variasi jaringan 0-2%). PDF
@@ -319,7 +319,10 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
         if corpus is None:
             if force_scrape:
                 logger.info(f"FORCE SCRAPE: Memperluas korpus ({len(existing_corpus)} sumber eksis) dengan live scraping internet...")
-            adaptive_probes = max(200, min(200, int(len(sentences) / 2.5)))
+            # PERSIS formula run_test_groundtruth.py:90 — sebelumnya
+            # max(200, min(200, …)) yang selalu 200 dan divergen dari validasi
+            # untuk dokumen <±450 kalimat.
+            adaptive_probes = max(180, min(200, int(len(sentences) / 2.5)))
             logger.info(f"ADAPTIVE SAMPLING: {adaptive_probes} probes untuk {len(sentences)} kalimat...")
             urls, preloaded_corpus = get_candidate_urls(sentences, max_probes=adaptive_probes, progress_cb=ddg_progress)
 
@@ -564,7 +567,10 @@ def check_frozen():
     safe_name = re.sub(r'_+', '_', safe_name).strip('_')[:20]
     if safe_name and os.path.exists(frozen_dir):
         fast_matches = glob.glob(os.path.join(frozen_dir, f"web_{safe_name}*.json"))
-        if fast_matches:
+        # Fast-match hanya bila TUNGGAL: beberapa file dengan prefix nama sama
+        # tetapi hash berbeda tidak boleh diklaim frozen dari hit pertama
+        # (glob) — kasus itu jatuh ke jalur hash di bawah.
+        if len(fast_matches) == 1:
             target_file = fast_matches[0]
             try:
                 with open(target_file, "r", encoding="utf-8") as f:

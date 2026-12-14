@@ -191,28 +191,63 @@ def fetch_direct(url: str, session=None, headers: dict = None) -> str:
 
     getter = session.get if session is not None else requests.get
 
+    # Redirect divalidasi PER-HOP dengan is_safe_url (sebelumnya
+    # allow_redirects=True mengikuti redirect apa pun termasuk ke IP privat/
+    # endpoint metadata). Fallback TLS verify=False sekarang opt-in eksplisit
+    # via ALLOW_INSECURE_TLS_FALLBACK=1 (default mati).
+    try:
+        from .web_scraper import is_safe_url
+    except ImportError:
+        from web_scraper import is_safe_url
+
+    def _get(url_):
+        try:
+            return getter(url_, timeout=DIRECT_TIMEOUT, headers=default_headers,
+                          allow_redirects=False, verify=True, stream=True)
+        except requests.exceptions.SSLError:
+            if os.environ.get("ALLOW_INSECURE_TLS_FALLBACK", "0") != "1":
+                raise
+            logger.warning("TLS verify gagal untuk %s — fallback verify=False "
+                           "(ALLOW_INSECURE_TLS_FALLBACK=1)", url_[:80])
+            return getter(url_, timeout=DIRECT_TIMEOUT, headers=default_headers,
+                          allow_redirects=False, verify=False, stream=True)
+
     # Retry 2x: percobaan kedua hampir selalu berhasil karena DNS+TLS sudah hangat.
     for attempt in range(2):
         try:
-            res = getter(
-                url, timeout=DIRECT_TIMEOUT, headers=default_headers,
-                allow_redirects=True, verify=True,
-            )
-        except requests.exceptions.SSLError:
-            try:
-                res = getter(
-                    url, timeout=DIRECT_TIMEOUT, headers=default_headers,
-                    allow_redirects=True, verify=False,
-                )
-            except Exception:
-                continue
+            current = url
+            res = None
+            for _hop in range(6):
+                res = _get(current)
+                if res.status_code not in (301, 302, 303, 307, 308):
+                    break
+                location = res.headers.get("Location", "")
+                if not location:
+                    break
+                next_url = urllib.parse.urljoin(current, location)
+                if not is_safe_url(next_url):
+                    logger.warning("Redirect direct-fetch ke URL tidak aman diblokir: %s", next_url[:80])
+                    return ""
+                current = next_url
+            else:
+                return ""
         except Exception:
             continue
 
         if res is None or res.status_code != 200:
             return ""
 
-        raw = res.text or ""
+        # Baca body dengan cap (sebelumnya res.text memuat penuh tanpa batas).
+        raw_bytes = b""
+        try:
+            for chunk in res.iter_content(chunk_size=8192):
+                if chunk:
+                    raw_bytes += chunk
+                if len(raw_bytes) > 2_000_000:
+                    break
+        except Exception:
+            return ""
+        raw = raw_bytes.decode(res.encoding or "utf-8", errors="ignore")
         if not raw:
             return ""
 

@@ -16,6 +16,11 @@ pyngrok>=7.0.0
 googlesearch-python>=1.2.4
 # - torch & numpy: dependensi inti sentence-transformers (dipakai langsung untuk
 #   torch.cuda.empty_cache, torch.max, dll). Dibiarkan implicit = rawan pecah saat
-#   resolusi versi berubah. Dikunci eksplisit agar reproducible.
+#   resolusi versi berubah. Tercantum eksplisit sebagai lantai versi — untuk
+#   reproducibility penuh, bekukan hasil `pip freeze` di deployment Anda.
 torch>=2.0.0
 numpy>=1.24.0
+# OCR opsional (ocr_support.py): tanpa ini PDF hasil scan menghasilkan
+# peringatan eksplisit, bukan teks. Butuh juga binary Tesseract terinstall.
+Pillow>=10.0.0
+pytesseract>=0.3.13
