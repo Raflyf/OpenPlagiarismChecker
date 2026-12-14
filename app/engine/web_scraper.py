@@ -1600,6 +1600,20 @@ def scrape_url(url):
                                 return url, advanced, total_bytes
                         except Exception as adv_e:
                             logger.debug("Advanced fetch gagal untuk %s: %s", url[:60], adv_e)
+                    # Tier Scrapling opsional (SCRAPLING_ENABLED=1): Fetcher TLS-
+                    # impersonation, lalu StealthyFetcher bila diaktifkan.
+                    try:
+                        try:
+                            from .scrapling_fetch import fetch_best as _scrapling_best
+                        except ImportError:
+                            from scrapling_fetch import fetch_best as _scrapling_best
+                        _scr = _scrapling_best(url)
+                        if _scr and len(_scr) > len(text):
+                            logger.debug("[Scrapling] %s: %d -> %d chars via tier Scrapling",
+                                         url[:60], len(text), len(_scr))
+                            return url, _scr, total_bytes
+                    except Exception as scr_e:
+                        logger.debug("Scrapling tier gagal untuk %s: %s", url[:60], scr_e)
 
                 return url, text, total_bytes
     except Exception as e:
@@ -1624,6 +1638,19 @@ def scrape_url(url):
                 return url, advanced, total_bytes
         except Exception as adv_e:
             logger.debug("Advanced fallback gagal untuk %s: %s", url[:60], adv_e)
+
+    # Jaring terakhir opsional: tier Scrapling (default mati, lihat scrapling_fetch).
+    try:
+        try:
+            from .scrapling_fetch import fetch_best as _scrapling_best
+        except ImportError:
+            from scrapling_fetch import fetch_best as _scrapling_best
+        _scr = _scrapling_best(url)
+        if _scr and len(_scr) > 150:
+            logger.debug("[Scrapling-Fallback] %s berhasil via tier Scrapling: %d chars", url[:60], len(_scr))
+            return url, _scr, total_bytes
+    except Exception as scr_e:
+        logger.debug("Scrapling fallback gagal untuk %s: %s", url[:60], scr_e)
 
     return url, "", total_bytes
 

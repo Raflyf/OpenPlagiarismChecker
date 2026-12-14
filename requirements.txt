@@ -24,3 +24,8 @@ numpy>=1.24.0
 # peringatan eksplisit, bukan teks. Butuh juga binary Tesseract terinstall.
 Pillow>=10.0.0
 pytesseract>=0.3.13
+# OPSIONAL — tier Scrapling (app/engine/scrapling_fetch.py), aktif hanya bila
+# SCRAPING_ENABLED=1. Aktifkan dengan:
+#   pip install scrapling            (tier Fetcher / curl_cffi)
+#   scrapling install                (browser untuk tier StealthyFetcher)
+#scrapling>=0.5.0
