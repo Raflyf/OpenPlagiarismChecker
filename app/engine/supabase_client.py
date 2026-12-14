@@ -42,12 +42,20 @@ adapter = requests.adapters.HTTPAdapter(pool_connections=32, pool_maxsize=32)
 _session.mount("https://", adapter)
 _session.mount("http://", adapter)
 
+def _auth_headers():
+    """Header auth adaptif: legacy JWT memakai apikey+Bearer; key format baru
+    (sb_secret_*/sb_publishable_*) bukan JWT sehingga hanya header apikey
+    (mengirimnya sebagai Bearer akan gagal validasi JWT di PostgREST)."""
+    headers = {"Content-Type": "application/json"}
+    if SUPABASE_KEY:
+        headers["apikey"] = SUPABASE_KEY
+        if not (SUPABASE_KEY.startswith("sb_secret_") or SUPABASE_KEY.startswith("sb_publishable_")):
+            headers["Authorization"] = f"Bearer {SUPABASE_KEY}"
+    return headers
+
+
 if SUPABASE_KEY:
-    _session.headers.update({
-        "apikey": SUPABASE_KEY,
-        "Authorization": f"Bearer {SUPABASE_KEY}",
-        "Content-Type": "application/json"
-    })
+    _session.headers.update(_auth_headers())
 
 def _clean_str(s):
     if not isinstance(s, str):
