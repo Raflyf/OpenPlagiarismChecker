@@ -1027,8 +1027,23 @@ def fetch_google_search_native(probe, cutoff_year=None):
             query += f' before:{cutoff_year+1}-01-01'
         # logger.info("[Google Search] Probe: {short_probe[:50]}...")
         # advanced=False mempercepat eksekusi (hanya butuh URL)
-        for url in search(query, num_results=3, sleep_interval=1.5, advanced=False):
-            urls_found.append(url)
+        # googlesearch tidak punya timeout panggilan: jalankan di thread
+        # daemon dengan batas keras agar satu search menggantung tidak
+        # menyandera worker probe selamanya (terbukti pada live run:
+        # executor per-probe berhenti di shutdown menunggu thread ini).
+        _collected = []
+
+        def _run_search():
+            try:
+                for _u in search(query, num_results=3, sleep_interval=1.5, advanced=False):
+                    _collected.append(_u)
+            except Exception:
+                pass
+
+        _t = threading.Thread(target=_run_search, daemon=True)
+        _t.start()
+        _t.join(timeout=15)
+        urls_found.extend(_collected)
     except Exception as e:
         logger.debug("Silently caught exception: %s", e)
     return urls_found, []
@@ -1208,7 +1223,11 @@ def fetch_probe_multi(probe, cutoff_year=None):
         if not api_pairs:
             return group_preloaded, group_normal, group_stats
         from concurrent.futures import ThreadPoolExecutor, as_completed
-        with ThreadPoolExecutor(max_workers=len(api_pairs)) as executor:
+        # shutdown(wait=False) di finally: worker yang menggantung (mis.
+        # library tanpa timeout) tidak boleh menyandera keluarnya executor
+        # dan menghentikan seluruh fase probe (terbukti pada live run).
+        executor = ThreadPoolExecutor(max_workers=len(api_pairs))
+        try:
             fut_map = {}
             for api_name, fetch_func in api_pairs:
                 fut = executor.submit(call_api_safe_v2, api_name, fetch_func, probe, cutoff_year)
@@ -1236,6 +1255,8 @@ def fetch_probe_multi(probe, cutoff_year=None):
                                 group_normal.append(u)
                         else:
                             group_normal.append(u)
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
         return group_preloaded, group_normal, group_stats
 
     # SINGLE WAVE: Semua API ditembak serentak dalam 1 gelombang paralel.
