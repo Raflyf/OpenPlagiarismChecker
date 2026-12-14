@@ -41,7 +41,16 @@ def get_model(force_cpu=False):
             if _model is None or force_cpu:
                 device = "cpu" if force_cpu else ("cuda" if torch.cuda.is_available() else "cpu")
                 print(f"[!] Loading Sentence-Transformer model for semantic similarity... (device={device})")
-                loaded_model = SentenceTransformer('paraphrase-multilingual-MiniLM-L12-v2', device=device)
+                # Utamakan cache lokal: konstruktor normal melakukan network
+                # check ke HF Hub yang bila gagal (proxy mati) membunuh jalur
+                # fallback CPU — padahal model sudah terunduh. local_files_only
+                # hanya untuk panggilan pertama; bila cache kosong, unduh normal.
+                try:
+                    loaded_model = SentenceTransformer(
+                        'paraphrase-multilingual-MiniLM-L12-v2', device=device, local_files_only=True
+                    )
+                except Exception:
+                    loaded_model = SentenceTransformer('paraphrase-multilingual-MiniLM-L12-v2', device=device)
                 if not force_cpu:
                     _model = loaded_model
                 print(f"[!] Model loaded successfully on {device.upper()}.")
@@ -66,10 +75,11 @@ def batch_semantic_check(unmatched_sentences: List[str], corpus_sentences: Dict[
         batch_size = suggested_batch
     
     model = get_model()
-    # Jika CUDA tersedia, tingkatkan batch_size untuk memaksimalkan VRAM & GPU paralelism
-    # Ditingkatkan menjadi 512 untuk memompa performa GPU RTX secara optimal (VRAM < 3.5GB)
+    # Jika CUDA tersedia, tingkatkan batch_size untuk memaksimalkan VRAM & GPU paralelism.
+    # Cap 256 (bukan 512): pada kartu 4GB dengan puluhan ribu kalimat sumber,
+    # batch 512 teramati memicu CUDA launch failure pada reaudit 2026-12-14.
     if torch.cuda.is_available() and not getattr(model, 'force_cpu', False):
-        batch_size = max(batch_size, 512)
+        batch_size = max(batch_size, 256)
         
     print(f"[!] Performing semantic similarity check on {len(unmatched_sentences)} unmatched sentences (batch_size={batch_size})...")
     
@@ -159,7 +169,10 @@ def batch_semantic_check(unmatched_sentences: List[str], corpus_sentences: Dict[
 
     # Bersihkan memori GPU VRAM dan RAM setelah komputasi selesai
     del query_embeddings, all_source_embeddings, full_similarity_matrix
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    try:
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
 
     return semantic_matches

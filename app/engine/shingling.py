@@ -390,11 +390,18 @@ class SimilarityCalculator:
                     from .semantic_similarity import batch_semantic_check
                 except ImportError:
                     from semantic_similarity import batch_semantic_check
-                semantic_results = batch_semantic_check(
-                    unmatched_sentences, 
-                    corpus_by_sentence, 
-                    threshold=self.semantic_threshold
-                )
+                # Kegagalan layer semantic (CUDA/CPU/network) tidak boleh
+                # membuang skor n-gram yang sudah solid: degradasi ke
+                # ngram-only dengan log jelas (reaudit 2026-12-14).
+                try:
+                    semantic_results = batch_semantic_check(
+                        unmatched_sentences,
+                        corpus_by_sentence,
+                        threshold=self.semantic_threshold
+                    )
+                except Exception as sem_e:
+                    logger.warning(f"Semantic check gagal, memakai skor n-gram saja: {sem_e}")
+                    semantic_results = {}
                 
                 logger.info("Semantic check found %s potential paraphrase matches", len(semantic_results))
                 
