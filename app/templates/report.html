@@ -28,6 +28,9 @@
             box-shadow: 0 0 20px rgba(0,0,0,0.05);
             transition: background-color 0.3s, box-shadow 0.3s;
         }
+        .docmark { background-color: #fde68a; padding: 0 1px; border-radius: 2px; cursor: pointer; }
+        .docmark:hover { background-color: #f59e0b; }
+        .source-item:target { outline: 2px solid #b45309; outline-offset: 2px; }
         @media (max-width: 840px) {
             body { padding: 12px; }
             .report-container { padding: 28px 20px; }
@@ -319,6 +322,12 @@
     <div class="divider-thin" style="margin-top:2px;"></div>
     {% endif %}
 
+    {% if data.doc_highlighted %}
+    <div class="section-title">DOCUMENT VIEWER (Klik Sorotan untuk ke Sumber)</div>
+    <div style="font-size: 13px; line-height: 1.75; color: #111827; white-space: pre-wrap; word-wrap: break-word; margin: 8px 0 20px 0;">{{ data.doc_highlighted | safe }}</div>
+    <div class="divider-thin" style="margin-top:2px;"></div>
+    {% endif %}
+
     <!-- [FITUR 26 Sep] MATCHED TEXT — pasangan teks dokumen vs sumber untuk verifikasi -->
     {% if data.matched_snippets and data.matched_snippets|length > 0 %}
     <div class="section-title">MATCHED TEXT (Verifikasi Manual)</div>
@@ -414,6 +423,12 @@
 <script nonce="{{ csp_nonce }}">
     document.addEventListener('click', (e) => {
         if (e.target.closest('[data-action="toggle-theme"]')) toggleTheme();
+        const mark = e.target.closest('.docmark');
+        if (mark) {
+            const badge = mark.getAttribute('data-badge');
+            const target = badge && badge !== '0' ? document.getElementById('src-' + badge) : null;
+            if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
     });
     function toggleTheme() {
         const isDark = document.body.classList.toggle('dark-mode');

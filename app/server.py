@@ -428,6 +428,8 @@ def process_document(file_id, filepath, original_filename, exclude_quotes=True, 
         data = {
             'filename': re.sub(r'\.(pdf|docx|doc)$', '', original_filename, flags=re.I),
             'small_match_words': small_match_words,
+            # Teks dokumen bersih untuk document viewer di laporan HTML.
+            'doc_text': doc_text,
             'total_similarity': round(total_similarity),
             'ngram_similarity': round(getattr(calc, 'ngram_similarity', total_similarity), 2),
             'semantic_similarity': round(getattr(calc, 'semantic_similarity', 0.0), 2),
@@ -914,6 +916,25 @@ def report(file_id):
                 'source_domain': (_mu.split('//')[-1].split('/')[0] if '//' in _mu else _mu),
             })
         data_for_html['phrases'] = _phrases
+
+        # Document viewer: teks dokumen dengan frasa terdeteksi ditandai.
+        # Semua teks di-escape HTML dulu; satu-satunya markup adalah <mark>.
+        if data.get('doc_text'):
+            import html as _html
+
+            _highlighted = _html.escape(data['doc_text'])
+            _phrase_to_badge = {}
+            for _ph in _phrases:
+                _phrase_to_badge.setdefault(_ph['text'], _ph['badge'])
+            for _txt in sorted(_phrase_to_badge.keys(), key=len, reverse=True):
+                _frag = _html.escape(_txt)
+                if _frag and _frag in _highlighted:
+                    _highlighted = _highlighted.replace(
+                        _frag,
+                        f'<mark class="docmark" data-badge="{_phrase_to_badge[_txt]}">{_frag}</mark>',
+                        1,
+                    )
+            data_for_html['doc_highlighted'] = _highlighted
 
         return render_template('report.html', data=data_for_html, file_id=file_id)
     return "Laporan belum siap atau terjadi kesalahan.", 404
